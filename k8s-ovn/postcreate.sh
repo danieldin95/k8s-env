@@ -92,6 +92,23 @@ validate_ovn_config() {
   [[ -f $REPO/$OVN_MANIFESTS ]] || die "OVN manifest not found: $REPO/$OVN_MANIFESTS"
 }
 
+configure_apt_mirror() {
+  local f
+  if [[ -z ${UBUNTU_MIRROR:-} ]]; then
+    log "UBUNTU_MIRROR empty; keeping the image's apt sources"
+    return 0
+  fi
+  for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+    as_root test -f "$f" || continue
+    as_root timeout --foreground -k 5 10 sh -c 'cp -p "$1" "$2"' _ "$f" "$DIAG_DIR/$(basename "$f").bak" || true
+    # 只改 Ubuntu 官方 archive/security 源；其它第三方源保持不动。
+    as_root timeout --foreground -k 5 15 sed -i -E \
+      "s#https?://(archive|security)\\.ubuntu\\.com/ubuntu#${UBUNTU_MIRROR}#g" "$f" \
+      || die "cannot rewrite apt source $f"
+  done
+  log "apt mirror: $UBUNTU_MIRROR (OVS 与基础 k8s 的 apt 都走它)"
+}
+
 ovs_ready() {
   as_root timeout --foreground -k 5 10 ovs-vsctl show >/dev/null 2>&1
 }
@@ -101,7 +118,8 @@ install_ovs() {
   log "installing OVS in VM: apt package $OVS_APT_PACKAGE"
   : >"$OVS_APT_LOG" 2>/dev/null || true
 
-  as_root timeout --foreground -k 10 300 apt-get update >>"$OVS_APT_LOG" 2>&1 || rc=$?
+  as_root env DEBIAN_FRONTEND=noninteractive timeout --foreground -k 10 300 \
+    apt-get -o Acquire::Retries=3 update >>"$OVS_APT_LOG" 2>&1 || rc=$?
   if (( rc != 0 )); then
     tail -20 "$OVS_APT_LOG" >&2 || true
     die "apt-get update failed (OVS); see $OVS_APT_LOG"
@@ -274,6 +292,7 @@ main() {
   env_name=$(environment_name) || die "cannot derive environment name from hostname '$host'"
   log "start: profile=k8s-ovn role=$role environment=$env_name host=$host"
 
+  configure_apt_mirror
   install_ovs
   run_base_k8s
 

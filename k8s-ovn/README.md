@@ -55,6 +55,7 @@
 - 环境私有 VXLAN：`env.ovn.json` 用 `10.78.0.0/24`、VNI **10002**（10001 是 `k8s-dev` 在用，10000 是 node-254 共享网络 `v1`）。
 - OVN 的 geneve 封装默认走 chart 的 `network.interface.tunnel: null`，即 VM 默认路由网卡（管理网卡，`192.168.236.x`）。这与 k8s Flannel 使用的 `10.78.0.0/24` overlay 相互独立；如需 OVN 走 overlay，可在 chart values 里设置隧道网卡后重新渲染（尚未实测）。
 - OVN DB、northd、controller 全部在 **k8s 上**；OVS 内核/用户态进程在 **VM 内**。
+- Ubuntu apt 源默认切到 `http://mirrors.nju.edu.cn/ubuntu`（`UBUNTU_MIRROR`）：254 guest 访问 `archive.ubuntu.com` 经常 read reset / 超时（本轮首次实跑即因此 apt update 失败）；设为空可保持镜像源。
 
 ## 使用
 
