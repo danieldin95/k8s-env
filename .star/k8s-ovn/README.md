@@ -1,4 +1,4 @@
-# k8s + OVS + OVN profile
+# k8s-ovn profile（k8s + OVS + OVN）
 
 在 k8s-env 的 `1 master + 1 worker` 基础上增加一套独立的 OVS/OVN：
 
@@ -21,13 +21,13 @@
 
 ## 实现
 
-入口：`project.postCreate = "bash .star/k8s-ovs-ovn/postcreate.sh"`。
+入口：`project.postCreate = "bash .star/k8s-ovn/postcreate.sh"`。
 
 1. 每个成员先在 VM 内安装并启动 OVS、建 `br-int`、确保 OVS `system-id`。
 2. 复用 `.star/k8s/postcreate.sh` 完成 k8s（kubeadm + Flannel）；本 profile 把基础结果行延后（`K8S_BOOTSTRAP_DEFER_RESULT=1`），最终只输出一行 `automation_RESULT rc=0`。
-3. master 给节点打 `openstack-network-node=enabled`、`openvswitch=enabled`，`kubectl apply -n ovn -f .star/k8s-ovs-ovn/manifests/ovn.yaml`。
+3. master 给节点打 `openstack-network-node=enabled`、`openvswitch=enabled`，`kubectl apply -n ovn -f .star/k8s-ovn/manifests/ovn.yaml`。
 4. master 等待 NB/SB/northd/ovn-controller Rollout 完成，并通过 `ovn-sbctl show` 等待两个 chassis 注册；worker 在 OVS 安装并加入 k8s 后结束。
-5. 失败时诊断写到 `~/k8s-ovs-ovn-logs/`（基础 k8s 仍在 `~/k8s-env-logs/`）。
+5. 失败时诊断写到 `~/k8s-ovn-logs/`（基础 k8s 仍在 `~/k8s-env-logs/`）。
 
 ### 基础 k8s 脚本的两个向后兼容扩展
 
@@ -47,21 +47,21 @@
 - `get-gw-enabled` init 容器改用 ovn 镜像（镜像自带 `/usr/local/bin/kubectl`），不再依赖额外的 `ceph-config-helper` 镜像。
 - 文件头追加了 `Namespace/ovn`；其余资源来自 chart。
 
-渲染用的 values 覆盖保留在 `manifests/values.yaml`。如需重新渲染：在 openstack-helm 仓库的 `ovn/` 目录执行 `helm dependency build .`，再 `helm template ovn . --namespace ovn -f .star/k8s-ovs-ovn/manifests/values.yaml`，然后按上述改动补 `clusterIP: None`、Namespace 和镜像替换等。当前 `manifests/ovn.yaml` 是可直接 `kubectl apply` 的静态快照。
+渲染用的 values 覆盖保留在 `manifests/values.yaml`。如需重新渲染：在 openstack-helm 仓库的 `ovn/` 目录执行 `helm dependency build .`，再 `helm template ovn . --namespace ovn -f .star/k8s-ovn/manifests/values.yaml`，然后按上述改动补 `clusterIP: None`、Namespace 和镜像替换等。当前 `manifests/ovn.yaml` 是可直接 `kubectl apply` 的静态快照。
 
 ### 网络与存储默认值
 
-- 环境私有 VXLAN：`.star/env.ovs-ovn.json` 用 `10.78.0.0/24`、VNI **10002**（10001 是 `k8s-dev` 在用，10000 是 node-254 共享网络 `v1`）。
+- 环境私有 VXLAN：`.star/env.ovn.json` 用 `10.78.0.0/24`、VNI **10002**（10001 是 `k8s-dev` 在用，10000 是 node-254 共享网络 `v1`）。
 - OVN 的 geneve 封装默认走 chart 的 `network.interface.tunnel: null`，即 VM 默认路由网卡（管理网卡，`192.168.236.x`）。这与 k8s Flannel 使用的 `10.78.0.0/24` overlay 相互独立；如需 OVN 走 overlay，可在 chart values 里设置隧道网卡后重新渲染（尚未实测）。
 - OVN DB、northd、controller 全部在 **k8s 上**；OVS 内核/用户态进程在 **VM 内**。
 
 ## 使用
 
-1. 用 `.star/env.ovs-ovn.json` 创建（`name=k8s-ovn-dev`；不要与已有环境重名，VNI 10002 未被占用）：
+1. 用 `.star/env.ovn.json` 创建（`name=k8s-ovn-dev`；不要与已有环境重名，VNI 10002 未被占用）：
 
    ```bash
    POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
-     python3 ../docs/automation/polarstar-env/scripts/run_env.py run .star/env.ovs-ovn.json --timeout 3600
+     python3 ../docs/automation/polarstar-env/scripts/run_env.py run .star/env.ovn.json --timeout 3600
    ```
 
 2. 查看成员日志：`GET /api/v1/cluster/environments/k8s-ovn-dev/log?member=master` / `?member=worker`；master 应在 OVN 就绪后才输出结果行。
@@ -83,5 +83,5 @@
 - 本轮未创建 `k8s-ovn-dev` ENV；首次实跑需要验证：镜像拉取、chart 的 NB/SB FQDN、controller 通过 hostPath 访问 VM OVS、chassis 数量与等待时间。
 - `quay.nju.edu.cn` 是外部镜像源；如不可用，需要将清单里的镜像改到一个 guest 可达的 registry 再 apply。
 - OVN DB 使用 emptyDir；删 Pod 会丢失 OVN 逻辑网络配置。
-- 未能确认 OpenStack-Helm chart 的 `ovn-controller` 在「OVS 在 VM、但 controller 在 Pod」下所有 init 行为（例如 `kubectl annotate node`、OVS system-id 同步）；首次实测如失败，优先看 `~/k8s-ovs-ovn-logs/ovn-diagnostics.txt` 与 `kubectl -n ovn describe pod`。
+- 未能确认 OpenStack-Helm chart 的 `ovn-controller` 在「OVS 在 VM、但 controller 在 Pod」下所有 init 行为（例如 `kubectl annotate node`、OVS system-id 同步）；首次实测如失败，优先看 `~/k8s-ovn-logs/ovn-diagnostics.txt` 与 `kubectl -n ovn describe pod`。
 - 这里只部署 OVN 控制面/控制器，**没有**把 OVN 接成 k8s CNI，也没有创建逻辑交换机/端口；需要业务侧用 `ovn-nbctl` 等自行创建。

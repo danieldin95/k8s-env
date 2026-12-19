@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # k8s + OVS + OVN profile 入口。
 #
-#   project.postCreate = "bash .star/k8s-ovs-ovn/postcreate.sh"
+#   project.postCreate = "bash .star/k8s-ovn/postcreate.sh"
 #
 # 两个成员都执行：
 #   1. VM 内 apt 安装 openvswitch-switch，启动 OVS，建 br-int（OVS 在 VM 内，不在 Pod 内）
@@ -24,13 +24,13 @@ cd "$REPO"
 for _f in "$BASE/config.env" "$BASE/lib.sh" "$BASE/postcreate.sh" \
   "$HERE/config.env" "$HERE/manifests/ovn.yaml" "$BASE/k8s_env.py"; do
   if [[ ! -f $_f ]]; then
-    printf '== k8s-ovs-ovn: ERROR: missing required file: %s\n' "$_f" >&2
+    printf '== k8s-ovn: ERROR: missing required file: %s\n' "$_f" >&2
     exit 1
   fi
 done
 
 if [[ -z ${HOME:-} || $HOME != /* || $HOME == / ]]; then
-  printf '== k8s-ovs-ovn: ERROR: HOME must be a non-root absolute path (got %s)\n' "${HOME:-<unset>}" >&2
+  printf '== k8s-ovn: ERROR: HOME must be a non-root absolute path (got %s)\n' "${HOME:-<unset>}" >&2
   exit 1
 fi
 
@@ -42,7 +42,7 @@ source "$HERE/config.env"
 # shellcheck source=../k8s/lib.sh
 source "$BASE/lib.sh"
 
-DIAG_DIR="$HOME/k8s-ovs-ovn-logs"
+DIAG_DIR="$HOME/k8s-ovn-logs"
 RUN_LOG="$DIAG_DIR/run.log"
 OVS_APT_LOG="$DIAG_DIR/apt-ovs.log"
 
@@ -50,7 +50,7 @@ OVS_APT_LOG="$DIAG_DIR/apt-ovs.log"
 log() {
   local ts msg
   ts=$(date -u +%H:%M:%S 2>/dev/null || true)
-  msg="== k8s-ovs-ovn: $*"
+  msg="== k8s-ovn: $*"
   printf '%s\n' "$msg" >&2
   if [[ -n ${RUN_LOG:-} ]]; then
     printf '%s %s\n' "$ts" "$msg" >>"$RUN_LOG" 2>/dev/null || true
@@ -264,7 +264,7 @@ deploy_ovn() {
 main() {
   local host role env_name
   validate_ovn_config
-  mkdir -p -- "$DIAG_DIR" || { printf '== k8s-ovs-ovn: ERROR: cannot create %s\n' "$DIAG_DIR" >&2; exit 1; }
+  mkdir -p -- "$DIAG_DIR" || { printf '== k8s-ovn: ERROR: cannot create %s\n' "$DIAG_DIR" >&2; exit 1; }
   chmod 700 "$DIAG_DIR" 2>/dev/null || true
   : >"$RUN_LOG" 2>/dev/null || true
   : >"$OVS_APT_LOG" 2>/dev/null || true
@@ -272,7 +272,7 @@ main() {
   host=$(hostname) || die "hostname command failed"
   role=$(detect_role) || die "hostname '$host' must end with -${MASTER_MEMBER} or -${WORKER_MEMBER}"
   env_name=$(environment_name) || die "cannot derive environment name from hostname '$host'"
-  log "start: profile=k8s-ovs-ovn role=$role environment=$env_name host=$host"
+  log "start: profile=k8s-ovn role=$role environment=$env_name host=$host"
 
   install_ovs
   run_base_k8s

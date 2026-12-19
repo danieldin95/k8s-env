@@ -227,7 +227,7 @@ emit_result_ok() {
     die "internal error: result line already emitted"
   fi
   RESULT_EMITTED=1
-  # 供扩展 profile（如 .star/k8s-ovs-ovn/）复用：基础 k8s 引导成功但先不输出
+  # 供扩展 profile（如 .star/k8s-ovn/）复用：基础 k8s 引导成功但先不输出
   # 结果行，由外层 profile 在 OVS/OVN 步骤也成功后只输出一次。
   if [[ ${K8S_BOOTSTRAP_DEFER_RESULT:-0} == 1 ]]; then
     return 0

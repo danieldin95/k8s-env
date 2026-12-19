@@ -9,12 +9,12 @@
 >
 > 设计稿在 lightstar 仓库：[docs/k8s-env.md](../docs/k8s-env.md)（独立 clone 本仓库时该相对链接不可用）。
 >
-> **新增（尚未实跑）**：`k8s+ovs+ovn` profile — OVS 安装在 VM 内，OVN 通过 OpenStack-Helm `ovn` chart 的渲染清单部署到 k8s 上，**OVN 不作为 k8s CNI**（Flannel 继续负责 Pod/Service 网络）。见 [.star/k8s-ovs-ovn/README.md](.star/k8s-ovs-ovn/README.md)。
+> **新增（尚未实跑）**：`k8s-ovn` profile — OVS 安装在 VM 内，OVN 通过 OpenStack-Helm `ovn` chart 的渲染清单部署到 k8s 上，**OVN 不作为 k8s CNI**（Flannel 继续负责 Pod/Service 网络）。见 [.star/k8s-ovn/README.md](.star/k8s-ovn/README.md)。
 
 | profile | ENV 样例 | postCreate | 状态 |
 | --- | --- | --- | --- |
 | k8s | `.star/env.json`（`k8s-dev`，`10.77.0.0/24`，VNI 10001） | `bash .star/k8s/postcreate.sh` | 已在 254 实测通过 |
-| k8s + OVS + OVN | `.star/env.ovs-ovn.json`（`k8s-ovn-dev`，`10.78.0.0/24`，VNI 10002） | `bash .star/k8s-ovs-ovn/postcreate.sh` | 脚本/清单已加入，未实跑 |
+| k8s-ovn | `.star/env.ovn.json`（`k8s-ovn-dev`，`10.78.0.0/24`，VNI 10002） | `bash .star/k8s-ovn/postcreate.sh` | 脚本/清单已加入，未实跑 |
 
 ## 目标形态
 
@@ -40,7 +40,7 @@ k8s-env/
 ├── README.md
 └── .star/
     ├── env.json                      # k8s 创建样例（已按 254 填好；TTL 从这里/API 设置）
-    ├── env.ovs-ovn.json              # k8s+OVS+OVN 创建样例（k8s-ovn-dev，10.78.0.0/24，VNI 10002）
+    ├── env.ovn.json              # k8s-ovn 创建样例（k8s-ovn-dev，10.78.0.0/24，VNI 10002）
     ├── PROJECT.md                    # 标识、实测结果、耗时、已知坑
     ├── k8s/
     │   ├── config.env                # 默认参数（版本、镜像源、CIDR、超时等）
@@ -51,7 +51,7 @@ k8s-env/
     │   ├── kubeadm-init.yaml.tmpl    # master 的 kubeadm v1beta4 配置模板
     │   ├── kubeadm-join.yaml.tmpl    # worker 的 kubeadm v1beta4 配置模板
     │   └── flannel.yaml              # vendored Flannel v0.29.0 清单（本地改动见文件头）
-    └── k8s-ovs-ovn/                  # k8s+OVS+OVN profile
+    └── k8s-ovn/                  # k8s-ovn profile
         ├── README.md                 # 调研结论、架构、清单改动、验证方法
         ├── config.env                # OVN 参数（namespace、bridge、超时、chassis 期望数）
         ├── postcreate.sh             # 先装 VM 内 OVS，再复用 k8s 引导，最后由 master apply OVN
@@ -98,20 +98,20 @@ k8s-env/
 - `K8S_VERSION=v1.38.0` 对应 apt 包版本 `1.38.0-1.1`（`K8S_PKG_SUFFIX`）；换版本时同步改
   `KUBE_APT` 与 `K8S_PKG_SUFFIX`（或设 `K8S_VERSION=auto` 用仓库最新版）。
 
-## k8s + OVS + OVN（新增 profile，尚未实跑）
+## k8s-ovn（k8s + OVS + OVN，新增 profile，尚未实跑）
 
 与 k8s profile 的区别：每个成员的 **VM 内**安装 OVS；master 通过 `kubectl apply` 部署 OpenStack-Helm `ovn` chart 的渲染清单（`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都在 k8s 上）；Flannel 仍是 CNI，OVN 只是独立工作负载。
 
 ```bash
 POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
-  python3 ../docs/automation/polarstar-env/scripts/run_env.py run .star/env.ovs-ovn.json --timeout 3600
+  python3 ../docs/automation/polarstar-env/scripts/run_env.py run .star/env.ovn.json --timeout 3600
 # 环境名 k8s-ovn-dev；overlay 10.78.0.0/24；VNI 10002
 ```
 
-- 使用 `.star/env.ovs-ovn.json`；环境名、VNI、网段可在同目录样例基础上调整（VNI 10002 当前未占用；10001 是 `k8s-dev`，10000 是 node-254 共享网络 `v1`）。
+- 使用 `.star/env.ovn.json`；环境名、VNI、网段可在同目录样例基础上调整（VNI 10002 当前未占用；10001 是 `k8s-dev`，10000 是 node-254 共享网络 `v1`）。
 - 基础 k8s 脚本只增加了两个向后兼容开关：`OVERLAY_SUBNET`/`OVERLAY_MTU` 可被环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时暂不输出结果行（供本 profile 在 OVN 也成功后统一输出唯一一行）。
 - OVN 镜像取自 OpenStack 社区的 OpenStack-Helm（`quay.nju.edu.cn/airshipit/ovn:ubuntu_noble`，Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9）；不是 Kube-OVN，也不是 CNI。
-- 详细调研、清单来源/改动、验证命令和已知风险见 [.star/k8s-ovs-ovn/README.md](.star/k8s-ovs-ovn/README.md)。
+- 详细调研、清单来源/改动、验证命令和已知风险见 [.star/k8s-ovn/README.md](.star/k8s-ovn/README.md)。
 
 ## 已验证（2026-12-19，254 PolarStar）
 
@@ -126,7 +126,7 @@ POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
 - [x] Phase 0/1：主机准备、containerd、kubeadm init/join、Flannel、rendezvous、超时/诊断、结果标记。
 - [ ] apiserver 默认仍监听 `0.0.0.0:6443`：在管理网卡限制 6443 或实测后收紧 `bind-address`。
 - [ ] 两节点重启恢复、TTL 到期回收的实测记录。
-- [ ] **k8s+OVS+OVN profile 实跑**：创建 `k8s-ovn-dev`，验证 OVS/OVN 镜像拉取、NB/SB FQDN、controller 访问 VM 内 OVS、两台 chassis 注册；需要时把 DB 从 emptyDir 改为持久卷。
+- [ ] **k8s-ovn profile 实跑**：创建 `k8s-ovn-dev`，验证 OVS/OVN 镜像拉取、NB/SB FQDN、controller 访问 VM 内 OVS、两台 chassis 注册；需要时把 DB 从 emptyDir 改为持久卷。
 - [ ] 若长期复用：推动设计稿 §8 的 P0 成员拓扑下发，然后脚本改为读取 guest 拓扑文件（不再依赖 hostname/扫描）。
 
 ## 相关文档
