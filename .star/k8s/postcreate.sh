@@ -539,6 +539,7 @@ run_master() {
     "MASTER_HOSTNAME=$HOST_NAME" \
     "K8S_VERSION=$K8S_EFFECTIVE" \
     "IMAGE_REPO=$IMAGE_REPO" \
+    "DNS_IMAGE_REPO=$DNS_IMAGE_REPO" \
     "POD_CIDR=$POD_CIDR" \
     "SERVICE_CIDR=$SERVICE_CIDR" \
     "RESOLV_CONF_LINE=$resolv_line" || die "failed to render kubeadm-init.yaml"

@@ -1,6 +1,6 @@
 # Master kubeadm config template (v1beta4). Rendered by postcreate.sh.
 # Placeholders rendered by postcreate.sh: MASTER_IP, MASTER_HOSTNAME, K8S_VERSION, IMAGE_REPO,
-# POD_CIDR, SERVICE_CIDR, RESOLV_CONF_LINE. Do not spell placeholders with braces in comments:
+# DNS_IMAGE_REPO, POD_CIDR, SERVICE_CIDR, RESOLV_CONF_LINE. Do not spell placeholders with braces in comments:
 # the renderer replaces every occurrence and rejects any leftover placeholder.
 # RESOLV_CONF_LINE is either empty or a rendered `resolvConf: "/path"` line: postcreate.sh sets it
 # only when /etc/resolv.conf is a systemd-resolved stub (127.0.0.53), unless
@@ -24,6 +24,10 @@ imageRepository: "{{IMAGE_REPO}}"
 networking:
   podSubnet: "{{POD_CIDR}}"
   serviceSubnet: "{{SERVICE_CIDR}}"
+dns:
+  # 254: m.daocloud.io/registry.k8s.io/coredns:v1.15.0 returns 403; Aliyun's
+  # google_containers serves the same single-path coredns tag.
+  imageRepository: "{{DNS_IMAGE_REPO}}"
 apiServer:
   certSANs:
     - "{{MASTER_IP}}"
