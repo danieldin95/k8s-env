@@ -10,17 +10,17 @@
 | 项 | 值 |
 | --- | --- |
 | 项目 / 仓库 | `git@github.com:danieldin95/k8s-env.git` |
-| 自动化脚本目录 | `.star/k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
-| 入口 | `project.postCreate = "bash .star/k8s/postcreate.sh"` |
+| 自动化脚本目录 | `k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
+| 入口 | `project.postCreate = "bash k8s/postcreate.sh"` |
 | 默认 ref | `main` |
-| 环境名 | `k8s-dev`（`.star/env.json`；可按批次改名） |
+| 环境名 | `k8s-dev`（`env.json`；可按批次改名） |
 | 节点 | `node-254`（两个成员均放该节点） |
 | 模板 | `u24c4g`：4 vCPU / 4096 MiB / 40 GiB / 用户 `ubuntu` / 网络 `virbr0`；image `ubuntu-24.04` |
 | 镜像 | `ubuntu-24.04`：`noble-server-cloudimg-amd64.img`（580M；sha256 `8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757`），datastore `datastore@01`，默认用户 `ubuntu` |
 | 部署密钥 | `go`（node-254 已有 `ssh_deploy_key`；对本仓库 preflight 通过） |
 | 网络 | 私有 VXLAN `k8s-net`：`10.77.0.0/24`、MTU 1450、VNI **10001**；master `.2`、worker `.3` |
 | Token | 环境 owner 为 `admin`；创建/操作使用 admin 凭据或 `env-automation`，明文不入库 |
-| ENV TTL | `4h`（`.star/env.json`；CLI 无 `--ttl`） |
+| ENV TTL | `4h`（`env.json`；CLI 无 `--ttl`） |
 
 ## 2. 参数
 
@@ -45,7 +45,7 @@
 
 ## 3. 入口与超时
 
-- 模式：自定义命令 `bash .star/k8s/postcreate.sh`（平台不运行内置阶段 runner）。
+- 模式：自定义命令 `bash k8s/postcreate.sh`（平台不运行内置阶段 runner）。
 - 就绪：脚本退出 0 = bootstrap `post-create done`；成功时每个成员输出唯一 `automation_RESULT rc=0`。
 - 自定义命令没有平台内置超时：所有长步骤（apt、镜像拉取、`kubeadm init/join`）套 `timeout`，脚本设置全局 deadline。
 - 实测预算：master 约 9 分 25 秒、worker 约 7 分 37 秒；等待上限（30 分钟 join / 20 分钟 Ready）留有余量。
@@ -87,7 +87,7 @@
 | 现象/风险 | 原因 | 处置 / 状态 |
 | --- | --- | --- |
 | `kubeadm init` 前误报 partial control plane | kubelet 包自带 `/etc/kubernetes/manifests/.kubelet-keep` | 检查改为只把 `*.yaml` 静态 Pod 清单当残留；**已修复并实测通过** |
-| ENV 创建报 `segment_conflict` / VNI 冲突 | node-254 已有共享网络 `v1`（VNI 10000）；私有网段自动分配也取到 10000 | `.star/env.json` 显式写 `vni: 10001`；**已实测通过** |
+| ENV 创建报 `segment_conflict` / VNI 冲突 | node-254 已有共享网络 `v1`（VNI 10000）；私有网段自动分配也取到 10000 | `env.json` 显式写 `vni: 10001`；**已实测通过** |
 | kubeadm 拉 `registry.k8s.io` 镜像超时 | guest 被跳转到 `us-west2-docker.pkg.dev`，IPv4 也超时 | 控制面改用 `m.daocloud.io/registry.k8s.io`；**已实测通过** |
 | CoreDNS 镜像 403 | `m.daocloud.io/registry.k8s.io/coredns:v1.15.0` 返回 403 | 单独用 `registry.aliyuncs.com/google_containers`；**已实测通过** |
 | Flannel/CNI 镜像不可达 | guest 直连 ghcr.io 失败 | `FLANNEL_IMAGE_REPO=m.daocloud.io/ghcr.io/flannel-io`；**已实测通过** |
@@ -115,7 +115,7 @@
 - 目标：OVS 安装在 VM 内；OVN 控制面/控制器部署在 k8s 上；OVN 不是 k8s CNI，Flannel 继续负责 Pod/Service 网络。
 - 部署方式调研：OpenStack 社区使用 **OpenStack-Helm `ovn` chart**（`openstack/openstack-helm`，本轮基于 2026-12-18 的 commit `4a7bb31`；chart 2026.2.0 / appVersion `v23.3.0`）部署 `ovn-ovsdb-nb/sb`、`ovn-northd`、`ovn-controller`；不是 Kube-OVN / ovn-kubernetes CNI。chart 的 ovn-controller 通过 hostPath 使用宿主机 `/run/openvswitch`，契合「OVS 在 VM 内」。
 - 镜像：`quay.io/airshipit/ovn:ubuntu_noble` 实测为 Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9；与 VM 内 Ubuntu 24.04 的 `openvswitch-switch 3.3.9`、`ovn-* 24.03.8` 对齐。254 guest 直连 quay.io 不稳定、`m.daocloud.io` 不镜像 airshipit；本轮用 `quay.nju.edu.cn/airshipit/...`（从 254 与 guest 均可达，已实际拉取 ovn/kubernetes-entrypoint 镜像；ceph-config-helper 已用 ovn 镜像替代）。
-- 文件：`.star/k8s-ovn/{postcreate.sh,config.env,README.md,manifests/ovn.yaml}`、`.star/env.ovn.json`；样例环境 `k8s-ovn-dev`、`10.78.0.0/24`、VNI 10002。
+- 文件：`k8s-ovn/{postcreate.sh,config.env,README.md,manifests/ovn.yaml}`、`env.ovn.json`；样例环境 `k8s-ovn-dev`、`10.78.0.0/24`、VNI 10002。
 - 基础 k8s 脚本扩展（向后兼容）：`OVERLAY_SUBNET`/`OVERLAY_MTU` 支持环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时延后结果行。
 - 清单改动：镜像源、去掉对 openvswitch Pod 的启动依赖、NB/SB Service 改 headless（Pod FQDN 可解析）、关闭 PVC（emptyDir）、打开 control-plane toleration、使用短 hostname、get-gw-enabled 使用 ovn 镜像、加 `Namespace/openstack`（`OVN_NAMESPACE` 默认 `openstack`）。
 - 验证状态：仅完成 chart 渲染、镜像版本检查、quay.nju 连通性/镜像拉取和 `kubectl apply --dry-run=client`（现有 k8s 节点）；**未创建 `k8s-ovn-dev` ENV、未实跑 bootstrap**。首次实跑需重点检查 NB/SB FQDN、controller 经 hostPath 控制 VM 内 OVS、两台 chassis 注册及镜像拉取耗时。
@@ -126,4 +126,4 @@
 - 维护者：daniel
 - 最后验证：2026-12-19，254 PolarStar（LightStar/PolarStar 2.1.0）；运行环境代码 `3a17824`（k8s profile）；k8s-ovn profile 尚未实跑
 - 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
-- 复跑：删除 ENV 后按 README「快速开始」重建；本轮之后仅更新了文档与 `.star/env.json`（VNI 10001），重跑前请确认已提交/推送。
+- 复跑：删除 ENV 后按 README「快速开始」重建；本轮之后仅更新了文档与 `env.json`（VNI 10001），重跑前请确认已提交/推送。

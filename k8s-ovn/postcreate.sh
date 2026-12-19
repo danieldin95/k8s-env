@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # k8s + OVS + OVN profile 入口。
 #
-#   project.postCreate = "bash .star/k8s-ovn/postcreate.sh"
+#   project.postCreate = "bash k8s-ovn/postcreate.sh"
 #
 # 两个成员都执行：
 #   1. VM 内 apt 安装 openvswitch-switch，启动 OVS，建 br-int（OVS 在 VM 内，不在 Pod 内）
-#   2. 调用现有 .star/k8s/postcreate.sh 建 1 master + 1 worker 的 k8s（Flannel CNI）
+#   2. 调用现有 k8s/postcreate.sh 建 1 master + 1 worker 的 k8s（Flannel CNI）
 #   3. master 把 OpenStack-Helm ovn chart 的渲染清单 kubectl apply 到 k8s，
 #      OVN 的 NB/SB/northd/ovn-controller 全部以 Pod 运行；等待 Ready 且 chassis 注册完成
 #   4. 每个成员只输出一次 automation_RESULT rc=0
@@ -17,8 +17,8 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REPO=$(cd "$HERE/../.." && pwd)
-BASE="$REPO/.star/k8s"
+REPO=$(cd "$HERE/.." && pwd)
+BASE="$REPO/k8s"
 cd "$REPO"
 
 for _f in "$BASE/config.env" "$BASE/lib.sh" "$BASE/postcreate.sh" \

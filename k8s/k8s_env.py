@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """k8s-env 引导脚本的 Python 助手（只用标准库；Ubuntu 24.04 自带 python3）。
 
-由 .star/k8s/postcreate.sh / host-prep.sh 调用，负责：
+由 k8s/postcreate.sh / host-prep.sh 调用，负责：
   - 从 `ip -4 -o addr show` 里选 overlay 地址、校验 CIDR/IP；
   - worker 发现并校验 master 发布的 join.json（HTTP 拉取 / overlay 子网并发扫描）；
   - 解析 kubeadm token list JSON、节点 Ready/InternalIP；

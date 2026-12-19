@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # k8s-env bootstrap 入口：两成员共用同一脚本，按 hostname 分 master / worker。
 #
-# 调用方式：project.postCreate = "bash .star/k8s/postcreate.sh"
+# 调用方式：project.postCreate = "bash k8s/postcreate.sh"
 # 平台（cloud-init）在克隆后的仓库目录以模板登录用户（ubuntu，sudo NOPASSWD）执行：
-#   su - ubuntu -c 'set -e; cd <repo>; bash .star/k8s/postcreate.sh'
+#   su - ubuntu -c 'set -e; cd <repo>; bash k8s/postcreate.sh'
 # 退出 0 = 集群就绪（master 在两个节点 Ready 后才返回）并输出唯一一行 automation_RESULT rc=0；
 # 退出非 0 = bootstrap failed，诊断落在 ~/k8s-env-logs/（root-only 的 kubeadm 日志另有脱敏副本）。
 #
@@ -19,7 +19,7 @@
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REPO=$(cd "$HERE/../.." && pwd)
+REPO=$(cd "$HERE/.." && pwd)
 cd "$REPO"
 
 PY="$HERE/k8s_env.py"
@@ -227,7 +227,7 @@ emit_result_ok() {
     die "internal error: result line already emitted"
   fi
   RESULT_EMITTED=1
-  # 供扩展 profile（如 .star/k8s-ovn/）复用：基础 k8s 引导成功但先不输出
+  # 供扩展 profile（如 k8s-ovn/）复用：基础 k8s 引导成功但先不输出
   # 结果行，由外层 profile 在 OVS/OVN 步骤也成功后只输出一次。
   if [[ ${K8S_BOOTSTRAP_DEFER_RESULT:-0} == 1 ]]; then
     return 0
