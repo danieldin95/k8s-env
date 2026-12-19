@@ -1,0 +1,39 @@
+# helm values overrides used to render manifests/ovn.yaml from openstack/openstack-helm ovn chart 2026.2.0 (commit 4a7bb31).
+# Headless NB/SB services and the Namespace object were added post-render; see README.md.
+images:
+  tags:
+    ovn_ovsdb_nb: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+    ovn_ovsdb_sb: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+    ovn_northd: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+    ovn_controller: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+    ovn_controller_kubectl: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+    dep_check: quay.nju.edu.cn/airshipit/kubernetes-entrypoint:latest-ubuntu_noble
+  pull_policy: IfNotPresent
+volume:
+  ovn_ovsdb_nb:
+    enabled: false
+  ovn_ovsdb_sb:
+    enabled: false
+pod:
+  replicas:
+    ovn_ovsdb_nb: 1
+    ovn_ovsdb_sb: 1
+    ovn_northd: 1
+  use_fqdn:
+    compute: false
+  tolerations:
+    ovn_ovsdb_nb:
+      enabled: true
+    ovn_ovsdb_sb:
+      enabled: true
+    ovn_northd:
+      enabled: true
+    ovn_controller:
+      enabled: true
+dependencies:
+  static:
+    ovn_controller:
+      services:
+        - endpoint: internal
+          service: ovn-ovsdb-sb
+      pod: []

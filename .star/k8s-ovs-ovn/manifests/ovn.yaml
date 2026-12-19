@@ -1,0 +1,1392 @@
+# OpenStack-Helm OVN chart 渲染结果（kubectl apply）
+# 来源: github.com/openstack/openstack-helm  ovn chart 2026.2.0（commit 4a7bb31，appVersion v23.3.0）
+# 渲染: helm 3.16.3, `helm template ovn . --namespace ovn -f values.yaml`
+# 本文件相对上游 chart 的改动（见 .star/k8s-ovs-ovn/README.md）：
+#   - 镜像指向 quay.nju.edu.cn/airshipit（quay.io 在 254 guest 不可稳定访问；m.daocloud.io 不镜像 airshipit）
+#   - OVS 由 VM 内 apt 安装，移除了 ovn-controller 对 openvswitch Pod DaemonSet 的等待
+#   - NB/SB 改为 headless Service，匹配 chart 使用的 StatefulSet Pod FQDN
+#   - 关闭 PVC（emptyDir，测试环境可丢弃 OVN DB）、打开 control-plane toleration、fqdn=false
+#   - get-gw-enabled 使用 ovn 镜像（自带 kubectl）；Namespace 对象由本 profile 添加
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ovn
+  labels:
+    app.kubernetes.io/name: ovn
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ovn-controller
+  namespace: ovn
+---
+# Source: ovn/templates/deployment-northd.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ovn-northd
+  namespace: ovn
+---
+# Source: ovn/templates/statefulset-ovsdb-nb.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ovn-ovsdb-nb
+  namespace: ovn
+---
+# Source: ovn/templates/statefulset-ovsdb-sb.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ovn-ovsdb-sb
+  namespace: ovn
+---
+# Source: ovn/templates/daemonset-controller.yaml
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ovn-controller-default-etc
+type: Opaque
+data:
+  auto_bridge_add: e30=
+  neutron-ovn-network-logging-parser-uwsgi.ini: W3V3c2dpXQphZGQtaGVhZGVyID0gQ29ubmVjdGlvbjogY2xvc2UKYnVmZmVyLXNpemUgPSA2NTUzNQpkaWUtb24tdGVybSA9IHRydWUKZW5hYmxlLXRocmVhZHMgPSB0cnVlCmV4aXQtb24tcmVsb2FkID0gZmFsc2UKaG9vay1tYXN0ZXItc3RhcnQgPSB1bml4X3NpZ25hbDoxNSBncmFjZWZ1bGx5X2tpbGxfdGhlbV9hbGwKaHR0cC1zb2NrZXQgPSAwLjAuMC4wOjk2OTcKbGF6eS1hcHBzID0gdHJ1ZQpsb2cteC1mb3J3YXJkZWQtZm9yID0gdHJ1ZQptYXN0ZXIgPSB0cnVlCm5lZWQtYXBwID0gdHJ1ZQpwcm9jZXNzZXMgPSAxCnByb2NuYW1lLXByZWZpeC1zcGFjZWQgPSBuZXV0cm9uLW92bi1uZXR3b3JrLWxvZ2dpbmctcGFyc2VyOgpyb3V0ZS11c2VyLWFnZW50ID0gXmt1YmUtcHJvYmUuKiBkb25vdGxvZzoKc3RhdHMgPSAwLjAuMC4wOjE3MTcKc3RhdHMtaHR0cCA9IHRydWUKdGh1bmRlci1sb2NrID0gdHJ1ZQp3b3JrZXItcmVsb2FkLW1lcmN5ID0gODAKd3NnaS1maWxlID0gL3Zhci9saWIvb3BlbnN0YWNrL2Jpbi9uZXV0cm9uLW92bi1uZXR3b3JrLWxvZ2dpbmctcGFyc2VyLXdzZ2kK
+---
+# Source: ovn/templates/secret-etc.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ovn-etc
+type: Opaque
+data:
+  auto_bridge_add: e30=
+  neutron-ovn-network-logging-parser-uwsgi.ini: W3V3c2dpXQphZGQtaGVhZGVyID0gQ29ubmVjdGlvbjogY2xvc2UKYnVmZmVyLXNpemUgPSA2NTUzNQpkaWUtb24tdGVybSA9IHRydWUKZW5hYmxlLXRocmVhZHMgPSB0cnVlCmV4aXQtb24tcmVsb2FkID0gZmFsc2UKaG9vay1tYXN0ZXItc3RhcnQgPSB1bml4X3NpZ25hbDoxNSBncmFjZWZ1bGx5X2tpbGxfdGhlbV9hbGwKaHR0cC1zb2NrZXQgPSAwLjAuMC4wOjk2OTcKbGF6eS1hcHBzID0gdHJ1ZQpsb2cteC1mb3J3YXJkZWQtZm9yID0gdHJ1ZQptYXN0ZXIgPSB0cnVlCm5lZWQtYXBwID0gdHJ1ZQpwcm9jZXNzZXMgPSAxCnByb2NuYW1lLXByZWZpeC1zcGFjZWQgPSBuZXV0cm9uLW92bi1uZXR3b3JrLWxvZ2dpbmctcGFyc2VyOgpyb3V0ZS11c2VyLWFnZW50ID0gXmt1YmUtcHJvYmUuKiBkb25vdGxvZzoKc3RhdHMgPSAwLjAuMC4wOjE3MTcKc3RhdHMtaHR0cCA9IHRydWUKdGh1bmRlci1sb2NrID0gdHJ1ZQp3b3JrZXItcmVsb2FkLW1lcmN5ID0gODAKd3NnaS1maWxlID0gL3Zhci9saWIvb3BlbnN0YWNrL2Jpbi9uZXV0cm9uLW92bi1uZXR3b3JrLWxvZ2dpbmctcGFyc2VyLXdzZ2kK
+---
+# Source: ovn/templates/configmap-bin.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ovn-bin
+data:
+  ovn-controller-init.sh: |
+    #!/bin/bash -xe
+    
+    # Copyright 2023 VEXXHOST, Inc.
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #    http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+    
+    ANNOTATION_KEY="openstack-helm/ovn-system-id"
+    
+    function get_ip_address_from_interface {
+      local interface=$1
+      local ip=$(ip -4 -o addr s "${interface}" | awk '{ print $4; exit }' | awk -F '/' 'NR==1 {print $1}')
+      if [ -z "${ip}" ] ; then
+        exit 1
+      fi
+      echo ${ip}
+    }
+    
+    function get_ip_prefix_from_interface {
+      local interface=$1
+      local prefix=$(ip -4 -o addr s "${interface}" | awk '{ print $4; exit }' | awk -F '/' 'NR==1 {print $2}')
+      if [ -z "${prefix}" ] ; then
+        exit 1
+      fi
+      echo ${prefix}
+    }
+    
+    function migrate_ip_from_nic {
+      src_nic=$1
+      bridge_name=$2
+    
+      # Enabling explicit error handling: We must avoid to lose the IP
+      # address in the migration process. Hence, on every error, we
+      # attempt to assign the IP back to the original NIC and exit.
+      set +e
+    
+      ip=$(get_ip_address_from_interface ${src_nic})
+      prefix=$(get_ip_prefix_from_interface ${src_nic})
+    
+      bridge_ip=$(get_ip_address_from_interface "${bridge_name}")
+      bridge_prefix=$(get_ip_prefix_from_interface "${bridge_name}")
+    
+      ip link set ${bridge_name} up
+    
+      if [[ -n "${ip}" && -n "${prefix}" ]]; then
+        ip addr flush dev ${src_nic}
+        if [ $? -ne 0 ] ; then
+          ip addr replace ${ip}/${prefix} dev ${src_nic}
+          echo "Error while flushing IP from ${src_nic}."
+          exit 1
+        fi
+    
+        ip addr replace ${ip}/${prefix} dev "${bridge_name}"
+        if [ $? -ne 0 ] ; then
+          echo "Error assigning IP to bridge "${bridge_name}"."
+          ip addr replace ${ip}/${prefix} dev ${src_nic}
+          exit 1
+        fi
+      elif [[ -n "${bridge_ip}" && -n "${bridge_prefix}" ]]; then
+        echo "Bridge '${bridge_name}' already has IP assigned. Keeping the same:: IP:[${bridge_ip}]; Prefix:[${bridge_prefix}]..."
+      elif [[ -z "${bridge_ip}" && -z "${ip}" ]]; then
+        echo "Interface and bridge have no ips configured. Leaving as is."
+      else
+        echo "Interface ${src_nic} has invalid IP address. IP:[${ip}]; Prefix:[${prefix}]..."
+        exit 1
+      fi
+    
+      set -e
+    }
+    
+    function get_current_system_id {
+      ovs-vsctl --if-exists get Open_vSwitch . external_ids:system-id | tr -d '"'
+    }
+    
+    function get_stored_system_id {
+      kubectl get node "$NODE_NAME" -o "jsonpath={.metadata.annotations.openstack-helm/ovn-system-id}"
+    }
+    
+    function store_system_id() {
+      local system_id=$1
+      kubectl annotate node "$NODE_NAME" "$ANNOTATION_KEY=$system_id"
+    }
+    
+    # Detect tunnel interface
+    tunnel_interface=""
+    if [ -z "${tunnel_interface}" ] ; then
+        # search for interface with tunnel network routing
+        tunnel_network_cidr="0/0"
+        if [ -z "${tunnel_network_cidr}" ] ; then
+            tunnel_network_cidr="0/0"
+        fi
+        # If there is not tunnel network gateway, exit
+        tunnel_interface=$(ip -4 route list ${tunnel_network_cidr} | awk -F 'dev' '{ print $2; exit }' \
+            | awk '{ print $1 }') || exit 1
+    fi
+    ovs-vsctl set open . external_ids:ovn-encap-ip="$(get_ip_address_from_interface ${tunnel_interface})"
+    
+    # Get the stored system-id from the Kubernetes node annotation
+    stored_system_id=$(get_stored_system_id)
+    
+    # Get the current system-id set in OVS
+    current_system_id=$(get_current_system_id)
+    
+    if [ -n "$stored_system_id" ] && [ "$stored_system_id" != "$current_system_id" ]; then
+      # If the annotation exists and does not match the current system-id, set the system-id to the stored one
+      ovs-vsctl set Open_vSwitch . external_ids:system-id="$stored_system_id"
+    elif [ -z "$current_system_id" ]; then
+      # If no current system-id is set, generate a new one
+      current_system_id=$(uuidgen)
+      ovs-vsctl set Open_vSwitch . external_ids:system-id="$current_system_id"
+      # Store the new system-id in the Kubernetes node annotation
+      store_system_id "$current_system_id"
+    elif [ -z "$stored_system_id" ]; then
+      # If there is no stored system-id, store the current one
+      store_system_id "$current_system_id"
+    fi
+    
+    # Configure OVN remote
+    
+    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+    
+    # Configure OVN values
+    ovs-vsctl set open . external-ids:rundir="/var/run/openvswitch"
+    ovs-vsctl set open . external-ids:ovn-encap-type="geneve"
+    ovs-vsctl set open . external-ids:ovn-bridge="br-int"
+    ovs-vsctl set open . external-ids:ovn-bridge-mappings="external:br-ex"
+    ovs-vsctl set open . external-ids:ovn-monitor-all="false"
+    
+    GW_ENABLED=$(cat /tmp/gw-enabled/gw-enabled)
+    if [[ ${GW_ENABLED} == enabled ]]; then
+      ovs-vsctl set open . external-ids:ovn-cms-options=enable-chassis-as-gw,availability-zones=nova
+    else
+      ovs-vsctl set open . external-ids:ovn-cms-options=availability-zones=nova
+    fi
+    
+    
+    
+    # Configure hostname
+      ovs-vsctl set open . external-ids:hostname="$(hostname)"
+    
+    # Create bridges and create ports
+    # handle any bridge mappings
+    # /tmp/auto_bridge_add is one line json file: {"br-ex1":"eth1","br-ex2":"eth2"}
+    for bmap in `sed 's/[{}"]//g' /tmp/auto_bridge_add | tr "," "\n"`
+    do
+      bridge=${bmap%:*}
+      iface=${bmap#*:}
+      ovs-vsctl --may-exist add-br $bridge -- set bridge $bridge protocols=OpenFlow13
+      if [ -n "$iface" ] && [ "$iface" != "null" ] && ( ip link show $iface 1>/dev/null 2>&1 );
+      then
+        ovs-vsctl --may-exist add-port $bridge $iface
+        migrate_ip_from_nic $iface $bridge
+      fi
+    done
+---
+# Source: ovn/templates/daemonset-controller.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ovn-controller-default-bin
+data:
+  ovn-controller-init.sh: |
+    #!/bin/bash -xe
+    
+    # Copyright 2023 VEXXHOST, Inc.
+    #
+    # Licensed under the Apache License, Version 2.0 (the "License");
+    # you may not use this file except in compliance with the License.
+    # You may obtain a copy of the License at
+    #
+    #    http://www.apache.org/licenses/LICENSE-2.0
+    #
+    # Unless required by applicable law or agreed to in writing, software
+    # distributed under the License is distributed on an "AS IS" BASIS,
+    # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+    # See the License for the specific language governing permissions and
+    # limitations under the License.
+    
+    ANNOTATION_KEY="openstack-helm/ovn-system-id"
+    
+    function get_ip_address_from_interface {
+      local interface=$1
+      local ip=$(ip -4 -o addr s "${interface}" | awk '{ print $4; exit }' | awk -F '/' 'NR==1 {print $1}')
+      if [ -z "${ip}" ] ; then
+        exit 1
+      fi
+      echo ${ip}
+    }
+    
+    function get_ip_prefix_from_interface {
+      local interface=$1
+      local prefix=$(ip -4 -o addr s "${interface}" | awk '{ print $4; exit }' | awk -F '/' 'NR==1 {print $2}')
+      if [ -z "${prefix}" ] ; then
+        exit 1
+      fi
+      echo ${prefix}
+    }
+    
+    function migrate_ip_from_nic {
+      src_nic=$1
+      bridge_name=$2
+    
+      # Enabling explicit error handling: We must avoid to lose the IP
+      # address in the migration process. Hence, on every error, we
+      # attempt to assign the IP back to the original NIC and exit.
+      set +e
+    
+      ip=$(get_ip_address_from_interface ${src_nic})
+      prefix=$(get_ip_prefix_from_interface ${src_nic})
+    
+      bridge_ip=$(get_ip_address_from_interface "${bridge_name}")
+      bridge_prefix=$(get_ip_prefix_from_interface "${bridge_name}")
+    
+      ip link set ${bridge_name} up
+    
+      if [[ -n "${ip}" && -n "${prefix}" ]]; then
+        ip addr flush dev ${src_nic}
+        if [ $? -ne 0 ] ; then
+          ip addr replace ${ip}/${prefix} dev ${src_nic}
+          echo "Error while flushing IP from ${src_nic}."
+          exit 1
+        fi
+    
+        ip addr replace ${ip}/${prefix} dev "${bridge_name}"
+        if [ $? -ne 0 ] ; then
+          echo "Error assigning IP to bridge "${bridge_name}"."
+          ip addr replace ${ip}/${prefix} dev ${src_nic}
+          exit 1
+        fi
+      elif [[ -n "${bridge_ip}" && -n "${bridge_prefix}" ]]; then
+        echo "Bridge '${bridge_name}' already has IP assigned. Keeping the same:: IP:[${bridge_ip}]; Prefix:[${bridge_prefix}]..."
+      elif [[ -z "${bridge_ip}" && -z "${ip}" ]]; then
+        echo "Interface and bridge have no ips configured. Leaving as is."
+      else
+        echo "Interface ${src_nic} has invalid IP address. IP:[${ip}]; Prefix:[${prefix}]..."
+        exit 1
+      fi
+    
+      set -e
+    }
+    
+    function get_current_system_id {
+      ovs-vsctl --if-exists get Open_vSwitch . external_ids:system-id | tr -d '"'
+    }
+    
+    function get_stored_system_id {
+      kubectl get node "$NODE_NAME" -o "jsonpath={.metadata.annotations.openstack-helm/ovn-system-id}"
+    }
+    
+    function store_system_id() {
+      local system_id=$1
+      kubectl annotate node "$NODE_NAME" "$ANNOTATION_KEY=$system_id"
+    }
+    
+    # Detect tunnel interface
+    tunnel_interface=""
+    if [ -z "${tunnel_interface}" ] ; then
+        # search for interface with tunnel network routing
+        tunnel_network_cidr="0/0"
+        if [ -z "${tunnel_network_cidr}" ] ; then
+            tunnel_network_cidr="0/0"
+        fi
+        # If there is not tunnel network gateway, exit
+        tunnel_interface=$(ip -4 route list ${tunnel_network_cidr} | awk -F 'dev' '{ print $2; exit }' \
+            | awk '{ print $1 }') || exit 1
+    fi
+    ovs-vsctl set open . external_ids:ovn-encap-ip="$(get_ip_address_from_interface ${tunnel_interface})"
+    
+    # Get the stored system-id from the Kubernetes node annotation
+    stored_system_id=$(get_stored_system_id)
+    
+    # Get the current system-id set in OVS
+    current_system_id=$(get_current_system_id)
+    
+    if [ -n "$stored_system_id" ] && [ "$stored_system_id" != "$current_system_id" ]; then
+      # If the annotation exists and does not match the current system-id, set the system-id to the stored one
+      ovs-vsctl set Open_vSwitch . external_ids:system-id="$stored_system_id"
+    elif [ -z "$current_system_id" ]; then
+      # If no current system-id is set, generate a new one
+      current_system_id=$(uuidgen)
+      ovs-vsctl set Open_vSwitch . external_ids:system-id="$current_system_id"
+      # Store the new system-id in the Kubernetes node annotation
+      store_system_id "$current_system_id"
+    elif [ -z "$stored_system_id" ]; then
+      # If there is no stored system-id, store the current one
+      store_system_id "$current_system_id"
+    fi
+    
+    # Configure OVN remote
+    
+    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+    
+    # Configure OVN values
+    ovs-vsctl set open . external-ids:rundir="/var/run/openvswitch"
+    ovs-vsctl set open . external-ids:ovn-encap-type="geneve"
+    ovs-vsctl set open . external-ids:ovn-bridge="br-int"
+    ovs-vsctl set open . external-ids:ovn-bridge-mappings="external:br-ex"
+    ovs-vsctl set open . external-ids:ovn-monitor-all="false"
+    
+    GW_ENABLED=$(cat /tmp/gw-enabled/gw-enabled)
+    if [[ ${GW_ENABLED} == enabled ]]; then
+      ovs-vsctl set open . external-ids:ovn-cms-options=enable-chassis-as-gw,availability-zones=nova
+    else
+      ovs-vsctl set open . external-ids:ovn-cms-options=availability-zones=nova
+    fi
+    
+    
+    
+    # Configure hostname
+      ovs-vsctl set open . external-ids:hostname="$(hostname)"
+    
+    # Create bridges and create ports
+    # handle any bridge mappings
+    # /tmp/auto_bridge_add is one line json file: {"br-ex1":"eth1","br-ex2":"eth2"}
+    for bmap in `sed 's/[{}"]//g' /tmp/auto_bridge_add | tr "," "\n"`
+    do
+      bridge=${bmap%:*}
+      iface=${bmap#*:}
+      ovs-vsctl --may-exist add-br $bridge -- set bridge $bridge protocols=OpenFlow13
+      if [ -n "$iface" ] && [ "$iface" != "null" ] && ( ip link show $iface 1>/dev/null 2>&1 );
+      then
+        ovs-vsctl --may-exist add-port $bridge $iface
+        migrate_ip_from_nic $iface $bridge
+      fi
+    done
+---
+# Source: ovn/templates/clusterrole-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ovn-controller
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - nodes
+  verbs:
+  - get
+  - patch
+  - list
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ovn-controller-list-nodes-role-ovn
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["list", "get"]
+---
+# Source: ovn/templates/clusterrolebinding-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ovn-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ovn-controller
+subjects:
+- kind: ServiceAccount
+  name: ovn-controller
+  namespace: ovn
+- kind: ServiceAccount
+  name: ovn-controller-gw
+  namespace: ovn
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ovn-controller-list-nodes-rolebinding-ovn
+subjects:
+- kind: ServiceAccount
+  name: ovn-controller
+  namespace: ovn
+roleRef:
+  kind: ClusterRole
+  name: ovn-controller-list-nodes-role-ovn
+  apiGroup: rbac.authorization.k8s.io
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ovn-ovn-ovn-controller
+  namespace: ovn
+rules:
+  - apiGroups:
+      - ""
+      - extensions
+      - batch
+      - apps
+      - discovery.k8s.io
+    verbs:
+      - get
+      - list
+    resources:
+      - services
+      - endpoints
+      - endpointslices
+---
+# Source: ovn/templates/deployment-northd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ovn-ovn-ovn-northd
+  namespace: ovn
+rules:
+  - apiGroups:
+      - ""
+      - extensions
+      - batch
+      - apps
+      - discovery.k8s.io
+    verbs:
+      - get
+      - list
+    resources:
+      - services
+      - endpoints
+      - endpointslices
+---
+# Source: ovn/templates/role-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ovn-controller
+  namespace: ovn
+rules:
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - list
+---
+# Source: ovn/templates/role-northd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ovn-northd
+  namespace: ovn
+rules:
+- apiGroups:
+  - discovery.k8s.io
+  resources:
+  - endpointslices
+  verbs:
+  - list
+---
+# Source: ovn/templates/role-ovsdb.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ovn-ovsdb
+  namespace: ovn
+rules:
+- apiGroups:
+  - "apps"
+  resources:
+  - statefulsets
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  - endpoints
+  verbs:
+  - list
+  - get
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ovn-ovn-ovn-controller
+  namespace: ovn
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ovn-ovn-ovn-controller
+subjects:
+  - kind: ServiceAccount
+    name: ovn-controller
+    namespace: ovn
+---
+# Source: ovn/templates/deployment-northd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ovn-ovn-ovn-northd
+  namespace: ovn
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ovn-ovn-ovn-northd
+subjects:
+  - kind: ServiceAccount
+    name: ovn-northd
+    namespace: ovn
+---
+# Source: ovn/templates/rolebinding-controller.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ovn-controller
+  namespace: ovn
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ovn-controller
+subjects:
+- kind: ServiceAccount
+  name: ovn-controller
+  namespace: ovn
+- kind: ServiceAccount
+  name: ovn-controller-gw
+  namespace: ovn
+---
+# Source: ovn/templates/rolebinding-northd.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ovn-northd
+  namespace: ovn
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ovn-northd
+subjects:
+- kind: ServiceAccount
+  name: ovn-northd
+  namespace: ovn
+---
+# Source: ovn/templates/rolebinding-ovsdb.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ovn-ovsdb
+  namespace: ovn
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ovn-ovsdb
+subjects:
+- kind: ServiceAccount
+  name: ovn-ovsdb-nb
+  namespace: ovn
+- kind: ServiceAccount
+  name: ovn-ovsdb-sb
+  namespace: ovn
+---
+# Source: ovn/templates/service-ovsdb-nb.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: ovn-ovsdb-nb
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: ovsdb
+      port: 6641
+    - name: raft
+      port: 6643
+  selector:
+    release_group: ovn
+    application: ovn
+    component: ovn-ovsdb-nb
+    app.kubernetes.io/name: ovn
+    app.kubernetes.io/component: ovn-ovsdb-nb
+    app.kubernetes.io/instance: ovn
+---
+# Source: ovn/templates/service-ovsdb-sb.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: ovn-ovsdb-sb
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: ovsdb
+      port: 6642
+    - name: raft
+      port: 6644
+  selector:
+    release_group: ovn
+    application: ovn
+    component: ovn-ovsdb-sb
+    app.kubernetes.io/name: ovn
+    app.kubernetes.io/component: ovn-ovsdb-sb
+    app.kubernetes.io/instance: ovn
+---
+# Source: ovn/templates/daemonset-controller.yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  annotations:
+    configmap-bin-hash: 9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d
+    openstackhelm.openstack.org/release_uuid: ""
+  labels:
+    app.kubernetes.io/component: ovn-controller
+    app.kubernetes.io/instance: ovn
+    app.kubernetes.io/name: ovn
+    application: ovn
+    component: ovn-controller
+    release_group: ovn
+  name: ovn-controller-default
+spec:
+  minReadySeconds: 0
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: ovn-controller
+      app.kubernetes.io/instance: ovn
+      app.kubernetes.io/name: ovn
+      application: ovn
+      component: ovn-controller
+      release_group: ovn
+  template:
+    metadata:
+      annotations:
+        configmap-bin-hash: 9a60b3ba8bf3d007697534d06f1c2608e43dea287cd4ca7195cfbf999f95c540
+        openstackhelm.openstack.org/release_uuid: ""
+        secret-etc-hash: 5ff6453d83c9ec32b7d34e2dad1b22571379a48ed5c5d30b3acedfe90db8c648
+      labels:
+        app.kubernetes.io/component: ovn-controller
+        app.kubernetes.io/instance: ovn
+        app.kubernetes.io/name: ovn
+        application: ovn
+        component: ovn-controller
+        release_group: ovn
+    spec:
+      containers:
+      - command:
+        - /root/ovnkube.sh
+        - ovn-controller
+        env:
+        - name: OVS_USER_ID
+          value: openvswitch
+        - name: OVN_DAEMONSET_VERSION
+          value: "3"
+        - name: OVN_KUBERNETES_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: OVN_KUBERNETES_NB_STATEFULSET
+          value: ovn-ovsdb-nb
+        - name: OVN_KUBERNETES_SB_STATEFULSET
+          value: ovn-ovsdb-sb
+        - name: OVN_SSL_ENABLE
+          value: "no"
+        - name: OVN_LOGLEVEL_CONTROLLER
+          value: -vconsole:info -vfile:info
+        image: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+        imagePullPolicy: IfNotPresent
+        livenessProbe:
+          exec:
+            command:
+            - /bin/bash
+            - -c
+            - |-
+              # ovn-controller process must be responsive to appctl
+              ovs-appctl -t ovn-controller version >/dev/null 2>&1 || exit 1
+              # ovn-controller's OpenFlow session to br-int can wedge into a
+              # permanent EACCES reconnect loop against br-int.mgmt (e.g. after the
+              # socket gets recreated with different ownership than the
+              # unprivileged OVS_USER_ID ovn-controller actually runs as). Run the
+              # check as that same user rather than root: as root, "ovs-ofctl show
+              # br-int" bypasses the unix-socket permission check entirely and
+              # stays green even while ovn-controller is wedged.
+              su -s /bin/sh openvswitch -c "ovs-ofctl --timeout=5 show br-int" >/dev/null 2>&1 || exit 1
+          failureThreshold: 5
+          initialDelaySeconds: 60
+          periodSeconds: 30
+          timeoutSeconds: 10
+        name: controller
+        readinessProbe:
+          exec:
+            command:
+            - /usr/bin/ovn-kube-util
+            - readiness-probe
+            - -t
+            - ovn-controller
+          initialDelaySeconds: 30
+          periodSeconds: 60
+          timeoutSeconds: 30
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /run/openvswitch
+          name: run-openvswitch
+        - mountPath: /var/log/ovn
+          name: logs
+        - mountPath: /run/ovn
+          name: run-openvswitch
+      dnsPolicy: ClusterFirstWithHostNet
+      hostIPC: true
+      hostNetwork: true
+      hostPID: true
+      initContainers:
+      - command:
+        - kubernetes-entrypoint
+        env:
+        - name: POD_NAME
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.name
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.namespace
+        - name: INTERFACE_NAME
+          value: eth0
+        - name: PATH
+          value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
+        - name: DEPENDENCY_SERVICE
+          value: ovn:ovn-ovsdb-sb
+        - name: DEPENDENCY_DAEMONSET
+          value: ""
+        - name: DEPENDENCY_CONTAINER
+          value: ""
+        - name: DEPENDENCY_POD_JSON
+          value: ""
+        - name: DEPENDENCY_CUSTOM_RESOURCE
+          value: ""
+        - name: DEPENDENCY_FILE
+          value: ""
+        image: quay.nju.edu.cn/airshipit/kubernetes-entrypoint:latest-ubuntu_noble
+        imagePullPolicy: IfNotPresent
+        name: init
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsUser: 65534
+        volumeMounts: []
+      - command:
+        - /bin/bash
+        - -c
+        - |
+          kubectl get node ${NODENAME} -o jsonpath='{.metadata.labels.l3-agent}' > /tmp/gw-enabled/gw-enabled
+        env:
+        - name: NODENAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        image: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+        imagePullPolicy: IfNotPresent
+        name: get-gw-enabled
+        volumeMounts:
+        - mountPath: /tmp/gw-enabled
+          name: gw-enabled
+          readOnly: false
+      - command:
+        - /tmp/ovn-controller-init.sh
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        image: quay.nju.edu.cn/airshipit/ovn:ubuntu_noble
+        imagePullPolicy: IfNotPresent
+        name: controller-init
+        securityContext:
+          privileged: true
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /tmp/ovn-controller-init.sh
+          name: ovn-bin
+          readOnly: true
+          subPath: ovn-controller-init.sh
+        - mountPath: /run/openvswitch
+          name: run-openvswitch
+        - mountPath: /tmp/auto_bridge_add
+          name: ovn-etc
+          readOnly: true
+          subPath: auto_bridge_add
+        - mountPath: /tmp/gw-enabled
+          name: gw-enabled
+          readOnly: true
+      nodeSelector:
+        openvswitch: enabled
+      serviceAccountName: ovn-controller
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      volumes:
+      - configMap:
+          defaultMode: 511
+          name: ovn-controller-default-bin
+        name: ovn-bin
+      - hostPath:
+          path: /run/openvswitch
+          type: DirectoryOrCreate
+        name: run-openvswitch
+      - name: ovn-etc
+        secret:
+          defaultMode: 292
+          secretName: ovn-controller-default-etc
+      - hostPath:
+          path: /var/log/ovn
+          type: DirectoryOrCreate
+        name: logs
+      - hostPath:
+          path: /run/ovn
+          type: DirectoryOrCreate
+        name: run-ovn
+      - emptyDir: {}
+        name: gw-enabled
+  updateStrategy:
+    rollingUpdate:
+      maxUnavailable: 1
+    type: RollingUpdate
+---
+# Source: ovn/templates/deployment-northd.yaml
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: ovn-northd
+  annotations:
+    "openstackhelm.openstack.org/release_uuid": ""
+  labels:
+    release_group: ovn
+    application: ovn
+    component: ovn-northd
+    app.kubernetes.io/name: ovn
+    app.kubernetes.io/component: ovn-northd
+    app.kubernetes.io/instance: ovn
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      release_group: ovn
+      application: ovn
+      component: ovn-northd
+      app.kubernetes.io/name: ovn
+      app.kubernetes.io/component: ovn-northd
+      app.kubernetes.io/instance: ovn
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        release_group: ovn
+        application: ovn
+        component: ovn-northd
+        app.kubernetes.io/name: ovn
+        app.kubernetes.io/component: ovn-northd
+        app.kubernetes.io/instance: ovn
+      annotations:
+        "openstackhelm.openstack.org/release_uuid": ""
+        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+    spec:
+      serviceAccountName: ovn-northd
+      
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      nodeSelector:
+        openstack-network-node: enabled
+      initContainers:        
+        - name: init
+          image: "quay.nju.edu.cn/airshipit/kubernetes-entrypoint:latest-ubuntu_noble"
+          imagePullPolicy: IfNotPresent  
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 65534
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.name
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.namespace
+            - name: INTERFACE_NAME
+              value: eth0
+            - name: PATH
+              value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
+            - name: DEPENDENCY_SERVICE
+              value: "ovn:ovn-ovsdb-nb,ovn:ovn-ovsdb-sb"
+            - name: DEPENDENCY_DAEMONSET
+              value: ""
+            - name: DEPENDENCY_CONTAINER
+              value: ""
+            - name: DEPENDENCY_POD_JSON
+              value: ""
+            - name: DEPENDENCY_CUSTOM_RESOURCE
+              value: ""
+            - name: DEPENDENCY_FILE
+              value: ""
+          command:
+            - kubernetes-entrypoint
+          volumeMounts:
+            []
+      containers:
+        - name: northd
+          command:
+            - /root/ovnkube.sh
+            - run-ovn-northd
+          image: "quay.nju.edu.cn/airshipit/ovn:ubuntu_noble"
+          imagePullPolicy: IfNotPresent
+          
+          
+          securityContext:
+            capabilities:
+              add:
+              - SYS_NICE
+          readinessProbe:
+            exec:
+              command:
+              - /usr/bin/ovn-kube-util
+              - readiness-probe
+              - -t
+              - ovn-northd
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 30
+          
+          env:
+            - name: OVN_NORTH
+              value: "tcp:ovn-ovsdb-nb-0.ovn-ovsdb-nb.ovn.svc.cluster.local:6641"
+            - name: OVN_SOUTH
+              value: "tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+            - name: OVN_DAEMONSET_VERSION
+              value: "3"
+            - name: OVN_KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OVN_KUBERNETES_NB_STATEFULSET
+              value: ovn-ovsdb-nb
+            - name: OVN_KUBERNETES_SB_STATEFULSET
+              value: ovn-ovsdb-sb
+            - name: OVN_SSL_ENABLE
+              value: "no"
+            - name: OVN_LOGLEVEL_NORTHD
+              value: -vconsole:info -vfile:info
+---
+# Source: ovn/templates/statefulset-ovsdb-nb.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ovn-ovsdb-nb
+  annotations:
+    "openstackhelm.openstack.org/release_uuid": ""
+  labels:
+    release_group: ovn
+    application: ovn
+    component: ovn-ovsdb-nb
+    app.kubernetes.io/name: ovn
+    app.kubernetes.io/component: ovn-ovsdb-nb
+    app.kubernetes.io/instance: ovn
+spec:
+  serviceName: ovn-ovsdb-nb
+  podManagementPolicy: Parallel
+  replicas: 1
+  selector:
+    matchLabels:
+      release_group: ovn
+      application: ovn
+      component: ovn-ovsdb-nb
+      app.kubernetes.io/name: ovn
+      app.kubernetes.io/component: ovn-ovsdb-nb
+      app.kubernetes.io/instance: ovn
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+    
+  template:
+    metadata:
+      labels:
+        release_group: ovn
+        application: ovn
+        component: ovn-ovsdb-nb
+        app.kubernetes.io/name: ovn
+        app.kubernetes.io/component: ovn-ovsdb-nb
+        app.kubernetes.io/instance: ovn
+      annotations:
+        "openstackhelm.openstack.org/release_uuid": ""
+        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+    spec:
+      serviceAccountName: ovn-ovsdb-nb
+      
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      affinity:        
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                  - key: release_group
+                    operator: In
+                    values:
+                    - ovn
+                  - key: application
+                    operator: In
+                    values:
+                    - ovn
+                  - key: component
+                    operator: In
+                    values:
+                    - ovn-ovsdb-nb
+              topologyKey: kubernetes.io/hostname
+            weight: 10
+      nodeSelector:
+        openstack-network-node: enabled
+      initContainers:        
+        - name: init
+          image: "quay.nju.edu.cn/airshipit/kubernetes-entrypoint:latest-ubuntu_noble"
+          imagePullPolicy: IfNotPresent  
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 65534
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.name
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.namespace
+            - name: INTERFACE_NAME
+              value: eth0
+            - name: PATH
+              value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
+            - name: DEPENDENCY_SERVICE
+              value: ""
+            - name: DEPENDENCY_DAEMONSET
+              value: ""
+            - name: DEPENDENCY_CONTAINER
+              value: ""
+            - name: DEPENDENCY_POD_JSON
+              value: ""
+            - name: DEPENDENCY_CUSTOM_RESOURCE
+              value: ""
+            - name: DEPENDENCY_FILE
+              value: ""
+          command:
+            - kubernetes-entrypoint
+          volumeMounts:
+            []
+      containers:
+        - name: ovsdb
+          command:
+            - /root/ovnkube.sh
+            - nb-ovsdb
+          image: "quay.nju.edu.cn/airshipit/ovn:ubuntu_noble"
+          imagePullPolicy: IfNotPresent
+          
+          readinessProbe:
+            exec:
+              command:
+              - /usr/bin/ovn-kube-util
+              - readiness-probe
+              - -t
+              - ovnnb-db
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 30
+          ports:
+            - containerPort: 6641
+            - containerPort: 6643
+          env:
+            - name: OVN_NB_PORT
+              value: "6641"
+            - name: OVN_NB_RAFT_PORT
+              value: "6643"
+            - name: OVN_DAEMONSET_VERSION
+              value: "3"
+            - name: OVN_KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OVN_KUBERNETES_NB_STATEFULSET
+              value: ovn-ovsdb-nb
+            - name: OVN_KUBERNETES_SB_STATEFULSET
+              value: ovn-ovsdb-sb
+            - name: OVN_SSL_ENABLE
+              value: "no"
+            - name: OVN_LOGLEVEL_NB
+              value: -vconsole:info -vfile:info
+            - name: OVN_KUBERNETES_STATEFULSET
+              value: ovn-ovsdb-nb
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ENABLE_IPSEC
+              value: "false"
+            - name: OVN_NB_RAFT_ELECTION_TIMER
+              value: "1000"
+          volumeMounts:
+            - name: run-openvswitch
+              mountPath: /var/run/openvswitch
+            - name: run-openvswitch
+              mountPath: /var/run/ovn
+            - name: data
+              mountPath: /var/lib/ovn
+      volumes:
+        # Runtime directory of this database server only (control socket,
+        # unix socket, pidfile). It must not be the host's /run/openvswitch:
+        # two NB members on one node would share ovnnb_db.ctl, .sock
+        # and .pid. Clients reach the database over TCP.
+        - name: run-openvswitch
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
+---
+# Source: ovn/templates/statefulset-ovsdb-sb.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ovn-ovsdb-sb
+  annotations:
+    "openstackhelm.openstack.org/release_uuid": ""
+  labels:
+    release_group: ovn
+    application: ovn
+    component: ovn-ovsdb-sb
+    app.kubernetes.io/name: ovn
+    app.kubernetes.io/component: ovn-ovsdb-sb
+    app.kubernetes.io/instance: ovn
+spec:
+  serviceName: ovn-ovsdb-sb
+  podManagementPolicy: Parallel
+  replicas: 1
+  selector:
+    matchLabels:
+      release_group: ovn
+      application: ovn
+      component: ovn-ovsdb-sb
+      app.kubernetes.io/name: ovn
+      app.kubernetes.io/component: ovn-ovsdb-sb
+      app.kubernetes.io/instance: ovn
+  revisionHistoryLimit: 3
+  updateStrategy:
+    type: RollingUpdate
+    
+  template:
+    metadata:
+      labels:
+        release_group: ovn
+        application: ovn
+        component: ovn-ovsdb-sb
+        app.kubernetes.io/name: ovn
+        app.kubernetes.io/component: ovn-ovsdb-sb
+        app.kubernetes.io/instance: ovn
+      annotations:
+        "openstackhelm.openstack.org/release_uuid": ""
+        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+    spec:
+      serviceAccountName: ovn-ovsdb-sb
+      
+      tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+        operator: Exists
+      affinity:        
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                  - key: release_group
+                    operator: In
+                    values:
+                    - ovn
+                  - key: application
+                    operator: In
+                    values:
+                    - ovn
+                  - key: component
+                    operator: In
+                    values:
+                    - ovn-ovsdb-sb
+              topologyKey: kubernetes.io/hostname
+            weight: 10
+      nodeSelector:
+        openstack-network-node: enabled
+      initContainers:        
+        - name: init
+          image: "quay.nju.edu.cn/airshipit/kubernetes-entrypoint:latest-ubuntu_noble"
+          imagePullPolicy: IfNotPresent  
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsUser: 65534
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.name
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.namespace
+            - name: INTERFACE_NAME
+              value: eth0
+            - name: PATH
+              value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
+            - name: DEPENDENCY_SERVICE
+              value: ""
+            - name: DEPENDENCY_DAEMONSET
+              value: ""
+            - name: DEPENDENCY_CONTAINER
+              value: ""
+            - name: DEPENDENCY_POD_JSON
+              value: ""
+            - name: DEPENDENCY_CUSTOM_RESOURCE
+              value: ""
+            - name: DEPENDENCY_FILE
+              value: ""
+          command:
+            - kubernetes-entrypoint
+          volumeMounts:
+            []
+      containers:
+        - name: ovsdb
+          command:
+            - /root/ovnkube.sh
+            - sb-ovsdb
+          image: "quay.nju.edu.cn/airshipit/ovn:ubuntu_noble"
+          imagePullPolicy: IfNotPresent
+          
+          readinessProbe:
+            exec:
+              command:
+              - /usr/bin/ovn-kube-util
+              - readiness-probe
+              - -t
+              - ovnsb-db
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            timeoutSeconds: 30
+          ports:
+            - containerPort: 6642
+            - containerPort: 6644
+          env:
+            - name: OVN_SB_PORT
+              value: "6642"
+            - name: OVN_SB_RAFT_PORT
+              value: "6644"
+            - name: OVN_DAEMONSET_VERSION
+              value: "3"
+            - name: OVN_KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OVN_KUBERNETES_NB_STATEFULSET
+              value: ovn-ovsdb-nb
+            - name: OVN_KUBERNETES_SB_STATEFULSET
+              value: ovn-ovsdb-sb
+            - name: OVN_SSL_ENABLE
+              value: "no"
+            - name: OVN_LOGLEVEL_SB
+              value: -vconsole:info -vfile:info
+            - name: OVN_KUBERNETES_STATEFULSET
+              value: ovn-ovsdb-sb
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ENABLE_IPSEC
+              value: "false"
+            - name: OVN_SB_RAFT_ELECTION_TIMER
+              value: "1000"
+          volumeMounts:
+            - name: run-openvswitch
+              mountPath: /var/run/openvswitch
+            - name: run-openvswitch
+              mountPath: /var/run/ovn
+            - name: data
+              mountPath: /var/lib/ovn
+      volumes:
+        # Runtime directory of this database server only (control socket,
+        # unix socket, pidfile). It must not be the host's /run/openvswitch:
+        # two SB members on one node would share ovnsb_db.ctl, .sock
+        # and .pid. Clients reach the database over TCP.
+        - name: run-openvswitch
+          emptyDir: {}
+        - name: data
+          emptyDir: {}
