@@ -1,6 +1,10 @@
 # Worker kubeadm config template (v1beta4). Rendered by postcreate.sh from the
-# join info published by master.
-# Placeholders: {{MASTER_IP}}, {{JOIN_TOKEN}}, {{CA_CERT_HASH}}, {{WORKER_HOSTNAME}}, {{WORKER_IP}}
+# join info published by master (overlay HTTP rendezvous; token never logged).
+# Placeholders rendered by postcreate.sh: MASTER_IP, JOIN_TOKEN, CA_CERT_HASH, WORKER_HOSTNAME,
+# WORKER_IP. Do not spell placeholders with braces in comments (the renderer replaces every
+# occurrence and rejects any leftover placeholder).
+# The rendered file contains a short-lived bootstrap token: keep it 0600 and delete it
+# right after `kubeadm join --config` (postcreate.sh does both; trap cleans up on failure).
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: JoinConfiguration
 discovery:
