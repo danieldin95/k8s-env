@@ -1,61 +1,66 @@
 # k8s-env 自动化档案
 
 > 只记录本项目相关事实与实测结论；平台契约（bootstrap、postCreate、结果判定）见
-> [../../docs/automation/SKILL.md](../../docs/automation/SKILL.md)。设计见
-> [../../docs/k8s-env.md](../../docs/k8s-env.md)。
+> lightstar 仓库的 `docs/automation/SKILL.md`，设计见 `docs/k8s-env.md`（本独立仓库里这两个链接需按 lightstar 仓库路径阅读）。
 >
-> **当前状态：目录骨架（2026-12-19），尚未在真实 ENV 上实测；标注 `<TBD>` 的项在 Phase 0 Spike 后填写。**
+> **状态：已在 254 PolarStar 上实测通过（2026-12-19）。** 运行环境使用代码提交 `3a17824`；之后仅更新文档/样例。
 
 ## 1. 标识
 
 | 项 | 值 |
 | --- | --- |
-| 项目 / 仓库 | `k8s-env`（本目录；独立成库时把此仓库 URL 填在这里） |
+| 项目 / 仓库 | `git@github.com:danieldin95/k8s-env.git` |
 | 自动化脚本目录 | `.star/k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
 | 入口 | `project.postCreate = "bash .star/k8s/postcreate.sh"` |
-| 默认 ref | `main`（TBD：按实际仓库分支） |
+| 默认 ref | `main` |
 | 环境名 | `k8s-dev`（`.star/env.json`；可按批次改名） |
-| 模板 | `<TBD>`：Ubuntu 24.04，建议 ≥2 vCPU / 4 GiB / 40 GiB，登录用户可 sudo |
-| 部署密钥 | `<TBD>`：节点上已存在的 deploy key secret 名（示例 `k8s-env-read`） |
-| Token | `<TBD>`：`env-automation`（`catalog:r` + `env:rw`），明文不入库 |
-| ENV TTL | 默认 `4h`（`.star/env.json` 的 `ttl`；CLI 无 `--ttl`） |
+| 节点 | `node-254`（两个成员均放该节点） |
+| 模板 | `u24c4g`：4 vCPU / 4096 MiB / 40 GiB / 用户 `ubuntu` / 网络 `virbr0`；image `ubuntu-24.04` |
+| 镜像 | `ubuntu-24.04`：`noble-server-cloudimg-amd64.img`（580M；sha256 `8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757`），datastore `datastore@01`，默认用户 `ubuntu` |
+| 部署密钥 | `go`（node-254 已有 `ssh_deploy_key`；对本仓库 preflight 通过） |
+| 网络 | 私有 VXLAN `k8s-net`：`10.77.0.0/24`、MTU 1450、VNI **10001**；master `.2`、worker `.3` |
+| Token | 环境 owner 为 `admin`；创建/操作使用 admin 凭据或 `env-automation`，明文不入库 |
+| ENV TTL | `4h`（`.star/env.json`；CLI 无 `--ttl`） |
 
 ## 2. 参数
 
-默认值在 [k8s/config.env](k8s/config.env)；在 Phase 0 实测后固定：
+默认值在 [k8s/config.env](k8s/config.env)；254 实测后固定如下：
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `K8S_VERSION` | `v1.38.0` | kubeadm/kubelet/kubectl 同版本；以实际稳定版为准 |
-| `KUBE_APT` | `https://pkgs.k8s.io/core:/stable:/v1.38/deb/` | 可换内网/镜像站 |
-| `IMAGE_REPO` | `registry.k8s.io` | 写入 `ClusterConfiguration.imageRepository`；与 containerd sandbox/pause 对齐 |
+| `K8S_VERSION` / `K8S_PKG_SUFFIX` | `v1.38.0` / `1.1` | apt 包 `1.38.0-1.1`；与 `KUBE_APT` 的 v1.38 仓库一致 |
+| `KUBE_APT` | `https://pkgs.k8s.io/core:/stable:/v1.38/deb/` | guest 可达，实测安装成功 |
+| `IMAGE_REPO` | `m.daocloud.io/registry.k8s.io` | guest 直连 `registry.k8s.io` 会跳 `us-west2-docker.pkg.dev` 并超时；此镜像可用（apiserver/controller-manager/scheduler/kube-proxy/etcd/pause 已实测） |
+| `DNS_IMAGE_REPO` | `registry.aliyuncs.com/google_containers` | m.daocloud.io 对单路径 `registry.k8s.io/coredns:v1.15.0` 返回 403；Aliyun 的 `coredns:v1.15.0` 可用 |
+| `FLANNEL_IMAGE_REPO` | `m.daocloud.io/ghcr.io/flannel-io` | guest 直连 ghcr.io 不可用；flannel / flannel-cni-plugin 已实测 |
 | `POD_CIDR` | `10.244.0.0/16` | 与 vendored Flannel 的 `Network` 一致 |
-| `SERVICE_CIDR` | `10.96.0.0/12` | 避开 overlay 与管理网段 |
-| `OVERLAY_SUBNET` / `OVERLAY_MTU` | `10.77.0.0/24` / `1450` | 与 ENV 私有 VXLAN 一致；Flannel `Backend.MTU` 为 1450（pod MTU 1400） |
+| `SERVICE_CIDR` | `10.96.0.0/12` | 避开 overlay（10.77.0.0/24）与管理网段 |
+| `OVERLAY_SUBNET` / `OVERLAY_MTU` | `10.77.0.0/24` / `1450` | 与 ENV 私有 VXLAN 一致；容器内 `/run/flannel/subnet.env` 实测 `FLANNEL_MTU=1400` |
 | `JOIN_PORT` | `18080` | master 临时 rendezvous，仅绑 overlay IP |
-| `JOIN_TOKEN_TTL` | `60m` | join token；join 后由 master 删除 |
+| `JOIN_TOKEN_TTL` | `60m` | join token；master 在节点 Ready 后删除（日志：`join token deleted`） |
 | `WAIT_JOIN_SECONDS` | `1800` | worker 等 join.json 上限 |
 | `WAIT_READY_SECONDS` | `1200` | master 从 token 创建起等两节点 Ready 上限 |
+| `GLOBAL_BUDGET_SECONDS` | `3600` | 脚本全局预算 |
+| `KUBELET_RESOLV_CONF` | 留空（自动） | 实测 `/etc/resolv.conf` 为 systemd-resolved stub，脚本自动设为 `/run/systemd/resolve/resolv.conf` |
 
 ## 3. 入口与超时
 
 - 模式：自定义命令 `bash .star/k8s/postcreate.sh`（平台不运行内置阶段 runner）。
 - 就绪：脚本退出 0 = bootstrap `post-create done`；成功时每个成员输出唯一 `automation_RESULT rc=0`。
-- 自定义命令没有平台内置超时：所有长步骤（apt、镜像拉取、`kubeadm init/join`）必须套 `timeout`，脚本设置全局 deadline。
-- 预算：worker 等 join 30 分钟；master 等 Ready 20 分钟；整体约 30–50 分钟（TBD 实测后校准）。
+- 自定义命令没有平台内置超时：所有长步骤（apt、镜像拉取、`kubeadm init/join`）套 `timeout`，脚本设置全局 deadline。
+- 实测预算：master 约 9 分 25 秒、worker 约 7 分 37 秒；等待上限（30 分钟 join / 20 分钟 Ready）留有余量。
 - 失败：输出诊断到 `~/k8s-env-logs/` 并退出非 0；ENV 保留现场，由 TTL 或手动删除回收。
+- 失败现场：master 端 `kubeadm-init.log` 为 root-only，同目录另有脱敏副本；token 不写日志。
 
-## 4. 网络与环境特化
-
-只在**实测确认**后填写；未确认的保持“无”。
+## 4. 网络与环境特化（实测）
 
 | 症状 | 本环境处置 |
 | --- | --- |
-| 容器/节点 DNS（systemd-resolved stub） | `<TBD>：是否设 KubeletConfiguration.resolvConf=/run/systemd/resolve/resolv.conf` |
-| Flannel 选卡 | 已 vendored `FLANNELD_IFACE=status.hostIP`；`<TBD>：实测生效，subnet.env FLANNEL_MTU=1400` |
-| 镜像仓库 | `<TBD>：镜像站地址；替换 flannel.yaml 内 ghcr.io 镜像；containerd pause/sandbox 来源` |
-| 包仓库 | `<TBD>：Ubuntu archive / KUBE_APT 镜像站` |
-| 工具链下载 | `<TBD>：是否需要离线预置（ctr images import / imagePullPolicy）` |
+| 容器/节点 DNS（systemd-resolved stub） | 检测到 `127.0.0.53` stub，自动在 KubeletConfiguration 设置 `resolvConf: /run/systemd/resolve/resolv.conf`；pod 内 `nslookup kubernetes.default.svc.cluster.local` 解析到 `10.96.0.1` |
+| Flannel 选卡 | vendored 清单注入 `FLANNELD_IFACE=status.hostIP`；`flannel.1` 为 `local 10.77.0.2`，Flannel pod 在 `kube-flannel` 命名空间 Running |
+| 镜像仓库 | 见 §2：kube 控制面用 m.daocloud.io，CoreDNS 用 Aliyun，Flannel 用 m.daocloud.io/ghcr.io；测试 pod 镜像 `m.daocloud.io/docker.io/library/busybox:1.36` 可用 |
+| 包仓库 | Ubuntu archive 与 pkgs.k8s.io 均可达（apt update/install 实测成功） |
+| 工具链下载 | 未走离线预置；镜像站足够 |
 | 子模块 | 无 |
 
 ## 5. 产物与成功判据
@@ -63,38 +68,51 @@
 | 项 | 值 |
 | --- | --- |
 | 日志 | bootstrap 输出进入串口与 `/var/log/star-bootstrap.log`（平台自动） |
-| 诊断目录 | `~/k8s-env-logs/`（TBD：最终脚本采集清单） |
+| 诊断目录 | `~/k8s-env-logs/`（run.log、apt.log、kubeadm 日志/脱敏副本、diagnostics.txt、summary-master/worker.txt 等） |
 | 控制台摘要行 | `automation_RESULT rc=0`（每个成员唯一一行，仅成功时） |
-| 就绪判据 | 两成员 `stage=post-create state=done` 且各出现唯一 `automation_RESULT rc=0` |
-| 集群判据 | `kubectl get nodes -o wide` 两节点 Ready 且 INTERNAL-IP 为 overlay |
+| 就绪判据 | 两成员 `stage=post-create state=done` 且各出现唯一 `automation_RESULT rc=0`；master 在两个节点 Ready 后才返回 |
+| 集群判据 | `kubectl get nodes -o wide` 两节点 Ready，INTERNAL-IP 为 overlay（`10.77.0.2` / `10.77.0.3`），kubelet 版本 `v1.38.0`，运行时 `containerd://2.2.1` |
 
-## 6. 时间线（实测，单次全量）
+## 6. 时间线（实测，2026-12-19）
 
 | 阶段 | 耗时 |
 | --- | --- |
-| 建机（ct- 任务） | `<TBD>` |
-| 主机准备 + apt | `<TBD>` |
-| kubeadm init + CNI + 等 Ready | `<TBD>` |
-| worker join | `<TBD>` |
-| 合计 | `<TBD>` |
+| 建机（ct- 任务） | 13 秒（10:13:37→10:13:50 UTC） |
+| master bootstrap（主机准备 → init → CNI → 等 Ready） | 约 9 分 25 秒（10:15:57→10:25:22 UTC） |
+| worker bootstrap（主机准备 → join → 本机检查） | 约 7 分 37 秒（10:16:06→10:23:43 UTC） |
+| 创建 ENV 到两节点 Ready | 约 12 分钟 |
 
-## 7. 已知坑与待验证项
+## 7. 已知坑与验证结果
 
 | 现象/风险 | 原因 | 处置 / 状态 |
 | --- | --- | --- |
-| Flannel 走默认路由网卡 | `--iface` 默认取默认路由接口 | vendored 清单注入 `FLANNELD_IFACE=status.hostIP`；**待实测** |
-| pod 大包丢失 | overlay 1450 + Flannel VXLAN 封装 | `Backend.MTU: 1450` → pod MTU 1400；**待实测** `FLANNEL_MTU=1400` |
-| kubelet/node IP 变管理 IP | 未设 `node-ip` / `advertiseAddress` | 模板经 `kubeletExtraArgs` 与 `localAPIEndpoint` 固定 overlay IP；**待实测** |
-| containerd 2.x 配置差异 / sandbox 不一致 | Ubuntu 24.04 为 containerd 2.x | `containerd config default` 后修改；与 pause 对齐；**待实测** |
-| CoreDNS 解析异常 | systemd-resolved stub `127.0.0.53` | 视实测设置 `resolvConf`；**待实测** |
-| apiserver 在管理网卡 6443 可达 | kubeadm 默认 bind 0.0.0.0 | 至少管理网卡 deny 6443；或实测后 bind-address 收紧 |
-| join token 进日志 | `kubeadm init` 打印默认 join 命令 | `--skip-token-print` + root-only 日志 + 清理默认 token；**待实测** |
-| worker 先于 master 启动 | 成员串行创建、bootstrap 并发 | worker 轮询 + 总超时；**待实测** |
-| 外部 SSH 地址不可达 | `/ssh` 的 IP 来自 guest-agent，双网卡可能是管理或 overlay | 从可路由宿主访问或平台控制台；不在 MVP 保证 |
+| `kubeadm init` 前误报 partial control plane | kubelet 包自带 `/etc/kubernetes/manifests/.kubelet-keep` | 检查改为只把 `*.yaml` 静态 Pod 清单当残留；**已修复并实测通过** |
+| ENV 创建报 `segment_conflict` / VNI 冲突 | node-254 已有共享网络 `v1`（VNI 10000）；私有网段自动分配也取到 10000 | `.star/env.json` 显式写 `vni: 10001`；**已实测通过** |
+| kubeadm 拉 `registry.k8s.io` 镜像超时 | guest 被跳转到 `us-west2-docker.pkg.dev`，IPv4 也超时 | 控制面改用 `m.daocloud.io/registry.k8s.io`；**已实测通过** |
+| CoreDNS 镜像 403 | `m.daocloud.io/registry.k8s.io/coredns:v1.15.0` 返回 403 | 单独用 `registry.aliyuncs.com/google_containers`；**已实测通过** |
+| Flannel/CNI 镜像不可达 | guest 直连 ghcr.io 失败 | `FLANNEL_IMAGE_REPO=m.daocloud.io/ghcr.io/flannel-io`；**已实测通过** |
+| pod 大包丢失 | overlay 1450 + Flannel VXLAN 封装 | `Backend.MTU: 1450` → pod MTU 1400；`FLANNEL_MTU=1400`；跨节点 ping 1372 字节 0% 丢包；**已实测通过** |
+| kubelet/node IP 变管理 IP | 未设 `node-ip` / `advertiseAddress` | 模板固定 overlay IP；两节点 INTERNAL-IP 正确；**已实测通过** |
+| containerd 2.x 配置差异 / sandbox 不一致 | Ubuntu 24.04 为 containerd 2.2.1 | 脚本自动适配 1.x/2.x 配置并把 sandbox 对齐 pause 3.10.2；**已实测通过** |
+| CoreDNS 解析异常 | systemd-resolved stub `127.0.0.53` | 自动设置 `resolvConf`；**已实测通过** |
+| join token 进日志 | `kubeadm init` 默认打印 join 命令 | `--skip-token-print` + root-only 日志 + 启动前清理默认 token；日志确认 `join token deleted` |
+| apiserver 在管理网卡 6443 可达 | kubeadm 默认 bind `0.0.0.0` | 未收紧；建议管理网卡 deny 6443 或实测后设置 `apiServer.extraArgs bind-address`（仍是待办风险） |
+| 外部 SSH 地址不可达 | `/ssh` 的 IP 来自 guest-agent，双网卡可能是管理或 overlay | 本轮从 254 宿主经管理 IP 访问验证；不改 MVP 边界 |
+| 节点重启恢复 | 未做实测 | 待办；脚本已 `systemctl enable containerd kubelet` |
 | 单独删成员致 ENV degraded | 成员删除语义 | 不单独删成员；整 ENV 删除重建 |
+| 多次管理面重启（部署新版本） | 254 PolarStar 在测试窗口内被其他部署重启 | ENV 的 guest 与 bootstrap 不受影响；日志 API 短暂不可用后恢复 |
 
-## 8. 维护
+## 8. 验收记录（2026-12-19）
 
-- 维护者：`<TBD>`
-- 最后验证：尚未验证（仅设计/骨架）；LightStar 2.1.0，2026-12-19
-- 设计依据：`../docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
+- ENV：`k8s-dev`，state `ready`，owner `admin`，创建 10:13:44 UTC，到期 14:13:37 UTC；成员 `k8s-dev-master`（10.77.0.2）、`k8s-dev-worker`（10.77.0.3）。
+- Bootstrap：master / worker 均 `stage=post-create state=done rc=0`，各自唯一 `automation_RESULT rc=0`；master 日志确认 `kubeadm init succeeded`、`join token deleted`、InternalIP 检查通过、`flannel: FLANNEL_MTU=1400`。
+- 集群：两节点 Ready；`kube-system`（etcd/apiserver/controller-manager/scheduler/kube-proxy/CoreDNS）与 `kube-flannel` Pod 全部 Running。
+- 网络：跨节点 pod 互 ping（1372 字节）0% 丢包；服务 DNS 解析正常。测试 namespace 已删除。
+- 清理：`u24-probe` 探测环境、首个失败环境已删除；首个失败环境由 VNI 冲突造成，见 §7。
+
+## 9. 维护
+
+- 维护者：daniel
+- 最后验证：2026-12-19，254 PolarStar（LightStar/PolarStar 2.1.0）；运行环境代码 `3a17824`
+- 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
+- 复跑：删除 ENV 后按 README「快速开始」重建；本轮之后仅更新了文档与 `.star/env.json`（VNI 10001），重跑前请确认已提交/推送。
