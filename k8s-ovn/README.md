@@ -2,13 +2,17 @@
 
 在 k8s-env 的 `1 master + 1 worker` 基础上增加一套独立的 OVS/OVN：
 
-- **OVS 安装在 VM 内**：每个成员的 VM 用 apt 安装 `openvswitch-switch`，启动 `ovsdb-server` / `ovs-vswitchd`，并建 `br-int`。OVS 不在 Pod 内。
+- **OVS 安装在 VM 内**：每个成员的 VM 用 apt 安装 `openvswitch-switch`，启动 `ovsdb-server` / `ovs-vswitchd`，并建 `br-int` 与空的 `br-ex`。OVS 不在 Pod 内。
 - **OVN 部署在 k8s 上**：`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都作为 Kubernetes 工作负载运行。
 - **OVN 不是 k8s 的 CNI**：Pod/Service 网络仍由 Flannel（`10.244.0.0/16` / `10.96.0.0/12`）负责；OVN 是独立部署在 k8s 上的控制面/转发组件，供 OVN 功能测试使用。
 - **namespace 默认 `openstack`**：`OVN_NAMESPACE=openstack`（OpenStack-Helm 约定）；NB/SB/northd/ovn-controller 及清单中的 RBAC、Service 都在这个 namespace。
 
-> 状态：脚本与清单已加入仓库，**尚未在 254 新建 ENV 实测**（按要求先只写脚本）。
-> 已做的离线验证：渲染 OpenStack-Helm `ovn` chart、确认镜像内 OVN/OVS 版本、从 254 与 guest 验证镜像源连通、用现有 k8s 节点的 `kubectl --dry-run=client` 校验清单。
+> 状态：**已在 254 实跑通过（2026-12-19 晚）**。ENV `k8s-ovn-dev`（`10.78.0.0/24`，VNI 10002）：
+> master / worker 均 `post-create done` + 唯一 `automation_RESULT rc=0`；两节点 Ready；
+> `openstack` 命名空间内 `ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd` 和两个 `ovn-controller` 全部 `1/1 Ready`；
+> `ovn-sbctl show` 看到两台 Chassis；VM 内 OVS 3.3.9（`br-int`、`br-ex`）。
+> 首次实跑的踩坑与修复见文末「实跑记录」。验证环境创建于 main 的 `a13a6f3`（当时已含 apt / Kube apt 镜像修复）；
+> 本文件与脚本中的 OpenFlow / br-ex / 超时修复是实跑后补写，下次重建生效。
 
 ## 为什么是 OpenStack-Helm，而不是 Kube-OVN
 
@@ -47,6 +51,8 @@
 - `pod.use_fqdn.compute=false`：controller 使用短 hostname，不依赖 guest 的 DNS `hostname -f`。
 - `get-gw-enabled` init 容器改用 ovn 镜像（镜像自带 `/usr/local/bin/kubectl`），不再依赖额外的 `ceph-config-helper` 镜像。
 - 文件头追加了 `Namespace/openstack`；其余资源来自 chart。
+- **OpenFlow 版本**：script 建 `br-int` 时不再固定 `protocols=OpenFlow13`，而是清空协议让 ovn-controller 协商（OVN 24.03 controller 使用 OpenFlow 1.5；固定 1.3 会让 `br-int.mgmt` 报 `peer supports version 0x04` 且 controller 永不 Ready）。
+- **br-ex**：保留 chart 默认 `ovn-bridge-mappings=external:br-ex`，并在 VM 内建空的 `br-ex`，避免 controller 反复告警 `Bridge 'br-ex' not found`。
 
 渲染用的 values 覆盖保留在 `manifests/values.yaml`。如需重新渲染：在 openstack-helm 仓库的 `ovn/` 目录执行 `helm dependency build .`，再 `helm template ovn . --namespace openstack -f k8s-ovn/manifests/values.yaml`，然后按上述改动补 `clusterIP: None`、Namespace 和镜像替换等。当前 `manifests/ovn.yaml` 是可直接 `kubectl apply` 的静态快照。
 
@@ -81,10 +87,23 @@
 
 `ovn-nbctl` / `ovn-sbctl` 也可以从 northd/controller Pod 里直接执行；`ovn-nb` / `ovn-sb` 的 ClusterIP Service 只用于集群内访问（未暴露 NodePort）。
 
-## 未验证 / 注意
+## 实跑记录（2026-12-19 晚）
 
-- 本轮未创建 `k8s-ovn-dev` ENV；首次实跑需要验证：镜像拉取、chart 的 NB/SB FQDN、controller 通过 hostPath 访问 VM OVS、chassis 数量与等待时间。
-- `quay.nju.edu.cn` 是外部镜像源；如不可用，需要将清单里的镜像改到一个 guest 可达的 registry 再 apply。
+- ENV `k8s-ovn-dev`：创建 14:47:52 UTC、到期 18:47:45 UTC；成员 `k8s-ovn-dev-master`（`10.78.0.2`）、`k8s-ovn-dev-worker`（`10.78.0.3`）。
+- bootstrap：worker `post-create done` 14:55:18 UTC；master `post-create done` 15:03:01 UTC；两个成员各 1 行 `automation_RESULT rc=0`。
+- 集群：两节点 Ready（`v1.38.0` / containerd 2.2.1）；`openstack` namespace 内 `ovn-ovsdb-nb-0`、`ovn-ovsdb-sb-0`、`ovn-northd` 与两个 `ovn-controller` 全部 `1/1 Running`；`ovn-sbctl show` 见 `k8s-ovn-dev-master`、`k8s-ovn-dev-worker` 两台 Chassis。
+- OVS：VM 内 Open vSwitch 3.3.9；`br-int`、`br-ex` 存在；`br-int` 协议协商正常，OVN OpenFlow 会话不再报 version negotiation 失败。
+- 首次实跑踩到的坑与修复：
+  1. `archive.ubuntu.com` 在 254 guest 反复 read reset → `UBUNTU_MIRROR` 切 `mirrors.nju.edu.cn`。
+  2. `pkgs.k8s.io` 取 Release.key 偶发失败 → `KUBE_APT` 切 Aliyun 镜像。
+  3. 92MB Kubernetes 包下载很慢（~50-100KB/s，1200s 超时）→ profile 将 `TIMEOUT_APT_INSTALL` 提到 2400s、`GLOBAL_BUDGET_SECONDS` 5400s；本次验证在 254 临时并行下载并预置 5 个 `.deb` 到 guest apt cache、提前切 apt 源，所以启动时间不是纯脚本耗时。
+  4. OVN 24.03 `ovn-controller` 要 OpenFlow 1.5；最初把 `br-int` 固定成 OpenFlow13 导致 `br-int.mgmt` 报 `peer supports version 0x04`、controller 永不 Ready；已改为清空桥协议（本次验证中现场执行并写回脚本）。
+  5. chart 默认 `ovn-bridge-mappings=external:br-ex`，没有 br-ex 会持续告警；已在 VM 内建空 `br-ex`。
+- controller Pod 在修协议前因 liveness 失败重启过 1 次；清空协议后 `1/1 Ready`；下次用修复后的 main 重建应不再重启。
+
+## 注意
+
 - OVN DB 使用 emptyDir；删 Pod 会丢失 OVN 逻辑网络配置。
-- 未能确认 OpenStack-Helm chart 的 `ovn-controller` 在「OVS 在 VM、但 controller 在 Pod」下所有 init 行为（例如 `kubectl annotate node`、OVS system-id 同步）；首次实测如失败，优先看 `~/k8s-ovn-logs/ovn-diagnostics.txt` 与 `kubectl -n openstack describe pod`。
-- 这里只部署 OVN 控制面/控制器，**没有**把 OVN 接成 k8s CNI，也没有创建逻辑交换机/端口；需要业务侧用 `ovn-nbctl` 等自行创建。
+- OVN geneve 默认走 VM 默认路由网卡（管理网 `192.168.236.x`），不是 `10.78.0.0/24` overlay；两节点在同一管理网段，因此 chassis 正常。
+- `quay.nju.edu.cn` 是外部镜像源；如不可用，需要把清单镜像改到 guest 可达的 registry 再 apply。
+- 只部署 OVN 控制面/控制器，**没有**把 OVN 接成 k8s CNI，也没有创建逻辑交换机/端口；需要业务侧用 `ovn-nbctl` 等自行创建。

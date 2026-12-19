@@ -3,7 +3,7 @@
 > 只记录本项目相关事实与实测结论；平台契约（bootstrap、postCreate、结果判定）见
 > lightstar 仓库的 `docs/automation/SKILL.md`，设计见 `docs/k8s-env.md`（本独立仓库里这两个链接需按 lightstar 仓库路径阅读）。
 >
-> **状态：已在 254 PolarStar 上实测通过（2026-12-19）。** 运行环境使用代码提交 `3a17824`；之后仅更新文档/样例。
+> **状态：** k8s profile 于 2026-12-19 在 254 实测通过（运行环境代码 `3a17824`）；k8s-ovn profile 于 2026-12-19 晚实跑通过（验证环境代码 `a13a6f3`，之后仓库补写 OpenFlow/br-ex/超时修复）。
 
 ## 1. 标识
 
@@ -110,7 +110,7 @@
 - 网络：跨节点 pod 互 ping（1372 字节）0% 丢包；服务 DNS 解析正常。测试 namespace 已删除。
 - 清理：`u24-probe` 探测环境、首个失败环境已删除；首个失败环境由 VNI 冲突造成，见 §7。
 
-## 9. k8s-ovn profile（新增，尚未实跑）
+## 9. k8s-ovn profile（2026-12-19 实跑通过）
 
 - 目标：OVS 安装在 VM 内；OVN 控制面/控制器部署在 k8s 上；OVN 不是 k8s CNI，Flannel 继续负责 Pod/Service 网络。
 - 部署方式调研：OpenStack 社区使用 **OpenStack-Helm `ovn` chart**（`openstack/openstack-helm`，本轮基于 2026-12-18 的 commit `4a7bb31`；chart 2026.2.0 / appVersion `v23.3.0`）部署 `ovn-ovsdb-nb/sb`、`ovn-northd`、`ovn-controller`；不是 Kube-OVN / ovn-kubernetes CNI。chart 的 ovn-controller 通过 hostPath 使用宿主机 `/run/openvswitch`，契合「OVS 在 VM 内」。
@@ -118,12 +118,19 @@
 - 文件：`k8s-ovn/{postcreate.sh,config.env,README.md,manifests/ovn.yaml}`、`env.ovn.json`；样例环境 `k8s-ovn-dev`、`10.78.0.0/24`、VNI 10002。
 - 基础 k8s 脚本扩展（向后兼容）：`OVERLAY_SUBNET`/`OVERLAY_MTU` 支持环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时延后结果行。
 - 清单改动：镜像源、去掉对 openvswitch Pod 的启动依赖、NB/SB Service 改 headless（Pod FQDN 可解析）、关闭 PVC（emptyDir）、打开 control-plane toleration、使用短 hostname、get-gw-enabled 使用 ovn 镜像、加 `Namespace/openstack`（`OVN_NAMESPACE` 默认 `openstack`）。
-- 验证状态：仅完成 chart 渲染、镜像版本检查、quay.nju 连通性/镜像拉取和 `kubectl apply --dry-run=client`（现有 k8s 节点）；**未创建 `k8s-ovn-dev` ENV、未实跑 bootstrap**。首次实跑需重点检查 NB/SB FQDN、controller 经 hostPath 控制 VM 内 OVS、两台 chassis 注册及镜像拉取耗时。
-- 已知/待定：OVN DB 为 emptyDir（重启丢失逻辑配置）；OVN geneve 默认走管理网卡（chart `network.interface.tunnel: null`），未改为 overlay；`ovn-*` 版本/镜像源若变化需重新渲染清单。
+- **验证（2026-12-19 晚，ENV `k8s-ovn-dev`）**：创建 14:47:52 UTC、到期 18:47:45 UTC；worker `post-create done` 14:55:18 UTC、master `post-create done` 15:03:01 UTC；两成员各 1 行 `automation_RESULT rc=0`；两节点 Ready；`openstack` 命名空间 NB/SB/northd + 2 个 ovn-controller 全部 1/1 Ready；`ovn-sbctl` 两台 Chassis（master/worker，encap 管理 IP 192.168.236.141 / .178）；VM 内 OVS 3.3.9、`br-int`、`br-ex`。
+- **首次实跑踩坑与修复**：
+  - Ubuntu `archive.ubuntu.com` 在 254 guest 反复 read reset → `UBUNTU_MIRROR=mirrors.nju.edu.cn`。
+  - `pkgs.k8s.io` 取 `Release.key` 偶发失败 → `KUBE_APT=mirrors.aliyun.com/kubernetes-new/...`。
+  - 92MB Kubernetes 包下载很慢（~50-100KB/s，1200s 超时）→ profile 把 `TIMEOUT_APT_INSTALL` 提到 2400s、`GLOBAL_BUDGET_SECONDS` 5400s；本次验证在 254 并行下载并临时预置 5 个 `.deb` 到 guest apt cache、提前切 apt 源（非仓库逻辑），所以启动耗时不是纯脚本耗时。
+  - OVN 24.03 controller 要 OpenFlow 1.5；初始 `br-int` 固定 `protocols=OpenFlow13` → `br-int.mgmt` 报 `peer supports version 0x04`、controller 永不 Ready；改为清空桥协议（现场执行并写回脚本）。
+  - chart 默认 `ovn-bridge-mappings=external:br-ex`，缺 br-ex 会持续告警 → 在 VM 内建空 `br-ex`。
+  - controller Pod 在修协议前 liveness 失败重启 1 次；修后 Ready。下次用修复后的 main 重建应不再重启。
+- 已知/待定：OVN DB 为 emptyDir（重启丢失逻辑配置）；OVN geneve 默认走管理网卡（chart `network.interface.tunnel: null`），未改为 overlay；`ovn-*` 版本/镜像源若变化需重新渲染清单；OVN 未接成 CNI，未创建逻辑交换机/端口。
 
 ## 10. 维护
 
 - 维护者：daniel
-- 最后验证：2026-12-19，254 PolarStar（LightStar/PolarStar 2.1.0）；运行环境代码 `3a17824`（k8s profile）；k8s-ovn profile 尚未实跑
+- 最后验证：2026-12-19，254 PolarStar（LightStar/PolarStar 2.1.0）；k8s profile 运行代码 `3a17824`，k8s-ovn profile 验证环境代码 `a13a6f3`（之后补 OpenFlow/br-ex/超时修复）
 - 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
 - 复跑：删除 ENV 后按 README「快速开始」重建；本轮之后仅更新了文档与 `env.json`（VNI 10001），重跑前请确认已提交/推送。

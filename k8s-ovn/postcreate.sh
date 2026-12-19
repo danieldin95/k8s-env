@@ -74,7 +74,7 @@ validate_ovn_config() {
   local name value
   need_cmd python3
   need_cmd timeout
-  for name in OVN_NAMESPACE OVN_BRIDGE OVN_MANIFESTS OVN_CONTROLLER_DAEMONSET \
+  for name in OVN_NAMESPACE OVN_BRIDGE OVN_EXTERNAL_BRIDGE OVN_MANIFESTS OVN_CONTROLLER_DAEMONSET \
     OVN_EXPECTED_CHASSIS OVN_ROLLOUT_TIMEOUT_SECONDS OVN_CHASSIS_WAIT_SECONDS \
     OVS_APT_PACKAGE OVERLAY_SUBNET OVERLAY_MTU; do
     value=${!name:-}
@@ -157,9 +157,20 @@ install_ovs() {
   fi
 
   # OVN 集成桥；ovn-controller 需要它。OVS 只在该 VM 内，不在 Pod 内。
+  # 不要在桥上固定 OpenFlow13：OVN 24.03 的 controller 协商 OpenFlow 1.5，
+  # 固定 1.3 会报 br-int.mgmt "peer supports version 0x04" 且永远不 Ready
+  # （2026-12-19 在 254 实测）。清空协议，让 ovn-controller 自行协商。
   as_root timeout --foreground -k 5 15 ovs-vsctl --may-exist add-br "$OVN_BRIDGE" \
-    -- set bridge "$OVN_BRIDGE" protocols=OpenFlow13 >>"$OVS_APT_LOG" 2>&1 \
+    >>"$OVS_APT_LOG" 2>&1 \
     || die "cannot create OVS bridge $OVN_BRIDGE"
+  as_root timeout --foreground -k 5 15 ovs-vsctl clear bridge "$OVN_BRIDGE" protocols \
+    >>"$OVS_APT_LOG" 2>&1 \
+    || die "cannot clear OpenFlow protocols on OVS bridge $OVN_BRIDGE"
+  # chart 默认 ovn-bridge-mappings=external:br-ex；建一个空 br-ex 免得 controller
+  # 每 5 秒告警 "Bridge 'br-ex' not found for network 'external'"（非致命）。
+  as_root timeout --foreground -k 5 15 ovs-vsctl --may-exist add-br "$OVN_EXTERNAL_BRIDGE" \
+    >>"$OVS_APT_LOG" 2>&1 \
+    || die "cannot create OVS bridge $OVN_EXTERNAL_BRIDGE"
   as_root timeout --foreground -k 5 10 ovs-vsctl show >"$DIAG_DIR/ovs-vsctl-show.txt" 2>&1 || true
   log "OVS ready: version=$(as_root timeout -k 5 5 ovs-vsctl --version | head -n 1), bridge=$OVN_BRIDGE, system-id=${sid:-existing}"
 }
@@ -167,10 +178,15 @@ install_ovs() {
 # 继续复用 k8s profile 的完整引导；结果行延后到本脚本最后统一输出。
 run_base_k8s() {
   log "running base k8s bootstrap (post-create result deferred)"
-  export OVERLAY_SUBNET OVERLAY_MTU KUBE_APT
+  export OVERLAY_SUBNET OVERLAY_MTU KUBE_APT \
+    TIMEOUT_APT_INSTALL GLOBAL_BUDGET_SECONDS WAIT_JOIN_SECONDS WAIT_READY_SECONDS
   if ! K8S_BOOTSTRAP_DEFER_RESULT=1 \
     OVERLAY_SUBNET="$OVERLAY_SUBNET" OVERLAY_MTU="$OVERLAY_MTU" \
     KUBE_APT="$KUBE_APT" \
+    TIMEOUT_APT_INSTALL="$TIMEOUT_APT_INSTALL" \
+    GLOBAL_BUDGET_SECONDS="$GLOBAL_BUDGET_SECONDS" \
+    WAIT_JOIN_SECONDS="$WAIT_JOIN_SECONDS" \
+    WAIT_READY_SECONDS="$WAIT_READY_SECONDS" \
     bash "$BASE/postcreate.sh"; then
     die "base k8s bootstrap failed; see $HOME/k8s-env-logs"
   fi
