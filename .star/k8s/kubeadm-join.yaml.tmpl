@@ -1,0 +1,17 @@
+# Worker kubeadm config template (v1beta4). Rendered by postcreate.sh from the
+# join info published by master.
+# Placeholders: {{MASTER_IP}}, {{JOIN_TOKEN}}, {{CA_CERT_HASH}}, {{WORKER_HOSTNAME}}, {{WORKER_IP}}
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: JoinConfiguration
+discovery:
+  bootstrapToken:
+    apiServerEndpoint: "{{MASTER_IP}}:6443"
+    token: "{{JOIN_TOKEN}}"
+    caCertHashes:
+      - "sha256:{{CA_CERT_HASH}}"
+nodeRegistration:
+  name: "{{WORKER_HOSTNAME}}"
+  criSocket: unix:///run/containerd/containerd.sock
+  kubeletExtraArgs:
+    - name: node-ip
+      value: "{{WORKER_IP}}"

@@ -1,0 +1,32 @@
+# Master kubeadm config template (v1beta4). Rendered by postcreate.sh.
+# Placeholders: {{MASTER_IP}}, {{MASTER_HOSTNAME}}, {{K8S_VERSION}}, {{IMAGE_REPO}},
+#               {{POD_CIDR}}, {{SERVICE_CIDR}}
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: "{{MASTER_IP}}"
+  bindPort: 6443
+nodeRegistration:
+  name: "{{MASTER_HOSTNAME}}"
+  criSocket: unix:///run/containerd/containerd.sock
+  kubeletExtraArgs:
+    - name: node-ip
+      value: "{{MASTER_IP}}"
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: "{{K8S_VERSION}}"
+imageRepository: "{{IMAGE_REPO}}"
+networking:
+  podSubnet: "{{POD_CIDR}}"
+  serviceSubnet: "{{SERVICE_CIDR}}"
+apiServer:
+  certSANs:
+    - "{{MASTER_IP}}"
+    - "{{MASTER_HOSTNAME}}"
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+# 若 /etc/resolv.conf 指向 127.0.0.53（systemd-resolved stub），按实测取消注释并确认路径：
+# resolvConf: /run/systemd/resolve/resolv.conf
