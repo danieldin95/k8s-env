@@ -111,6 +111,7 @@ POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
 - 使用 `.star/env.ovn.json`；环境名、VNI、网段可在同目录样例基础上调整（VNI 10002 当前未占用；10001 是 `k8s-dev`，10000 是 node-254 共享网络 `v1`）。
 - 基础 k8s 脚本只增加了两个向后兼容开关：`OVERLAY_SUBNET`/`OVERLAY_MTU` 可被环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时暂不输出结果行（供本 profile 在 OVN 也成功后统一输出唯一一行）。
 - OVN 镜像取自 OpenStack 社区的 OpenStack-Helm（`quay.nju.edu.cn/airshipit/ovn:ubuntu_noble`，Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9）；不是 Kube-OVN，也不是 CNI。
+- OVN 默认部署在 **`openstack` namespace**（`OVN_NAMESPACE=openstack`，OpenStack-Helm 约定）；验证命令见 profile README。
 - 详细调研、清单来源/改动、验证命令和已知风险见 [.star/k8s-ovn/README.md](.star/k8s-ovn/README.md)。
 
 ## 已验证（2026-12-19，254 PolarStar）

@@ -5,6 +5,7 @@
 - **OVS 安装在 VM 内**：每个成员的 VM 用 apt 安装 `openvswitch-switch`，启动 `ovsdb-server` / `ovs-vswitchd`，并建 `br-int`。OVS 不在 Pod 内。
 - **OVN 部署在 k8s 上**：`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都作为 Kubernetes 工作负载运行。
 - **OVN 不是 k8s 的 CNI**：Pod/Service 网络仍由 Flannel（`10.244.0.0/16` / `10.96.0.0/12`）负责；OVN 是独立部署在 k8s 上的控制面/转发组件，供 OVN 功能测试使用。
+- **namespace 默认 `openstack`**：`OVN_NAMESPACE=openstack`（OpenStack-Helm 约定）；NB/SB/northd/ovn-controller 及清单中的 RBAC、Service 都在这个 namespace。
 
 > 状态：脚本与清单已加入仓库，**尚未在 254 新建 ENV 实测**（按要求先只写脚本）。
 > 已做的离线验证：渲染 OpenStack-Helm `ovn` chart、确认镜像内 OVN/OVS 版本、从 254 与 guest 验证镜像源连通、用现有 k8s 节点的 `kubectl --dry-run=client` 校验清单。
@@ -25,7 +26,7 @@
 
 1. 每个成员先在 VM 内安装并启动 OVS、建 `br-int`、确保 OVS `system-id`。
 2. 复用 `.star/k8s/postcreate.sh` 完成 k8s（kubeadm + Flannel）；本 profile 把基础结果行延后（`K8S_BOOTSTRAP_DEFER_RESULT=1`），最终只输出一行 `automation_RESULT rc=0`。
-3. master 给节点打 `openstack-network-node=enabled`、`openvswitch=enabled`，`kubectl apply -n ovn -f .star/k8s-ovn/manifests/ovn.yaml`。
+3. master 给节点打 `openstack-network-node=enabled`、`openvswitch=enabled`，`kubectl apply -n openstack -f .star/k8s-ovn/manifests/ovn.yaml`。
 4. master 等待 NB/SB/northd/ovn-controller Rollout 完成，并通过 `ovn-sbctl show` 等待两个 chassis 注册；worker 在 OVS 安装并加入 k8s 后结束。
 5. 失败时诊断写到 `~/k8s-ovn-logs/`（基础 k8s 仍在 `~/k8s-env-logs/`）。
 
@@ -45,9 +46,9 @@
 - `ovn_controller` / `ovn_ovsdb_*` / `ovn_northd` 打开 control-plane taint toleration，使 `openvswitch=enabled` 的 master 也能跑 ovn-controller，并允许 OVN 控制面调度到 master。
 - `pod.use_fqdn.compute=false`：controller 使用短 hostname，不依赖 guest 的 DNS `hostname -f`。
 - `get-gw-enabled` init 容器改用 ovn 镜像（镜像自带 `/usr/local/bin/kubectl`），不再依赖额外的 `ceph-config-helper` 镜像。
-- 文件头追加了 `Namespace/ovn`；其余资源来自 chart。
+- 文件头追加了 `Namespace/openstack`；其余资源来自 chart。
 
-渲染用的 values 覆盖保留在 `manifests/values.yaml`。如需重新渲染：在 openstack-helm 仓库的 `ovn/` 目录执行 `helm dependency build .`，再 `helm template ovn . --namespace ovn -f .star/k8s-ovn/manifests/values.yaml`，然后按上述改动补 `clusterIP: None`、Namespace 和镜像替换等。当前 `manifests/ovn.yaml` 是可直接 `kubectl apply` 的静态快照。
+渲染用的 values 覆盖保留在 `manifests/values.yaml`。如需重新渲染：在 openstack-helm 仓库的 `ovn/` 目录执行 `helm dependency build .`，再 `helm template ovn . --namespace openstack -f .star/k8s-ovn/manifests/values.yaml`，然后按上述改动补 `clusterIP: None`、Namespace 和镜像替换等。当前 `manifests/ovn.yaml` 是可直接 `kubectl apply` 的静态快照。
 
 ### 网络与存储默认值
 
@@ -69,9 +70,9 @@
 
    ```bash
    kubectl get nodes -o wide                 # 两节点 Ready；带 openstack-network-node/openvswitch 标签
-   kubectl -n ovn get pods -o wide           # nb/sb/northd/controller 都 Running
-   POD=$(kubectl -n ovn get pod -l component=ovn-controller -o jsonpath='{.items[0].metadata.name}')
-   kubectl -n ovn exec "$POD" -- ovn-sbctl --db=tcp:ovn-ovsdb-sb.ovn.svc.cluster.local:6642 show
+   kubectl -n openstack get pods -o wide     # nb/sb/northd/controller 都 Running
+   POD=$(kubectl -n openstack get pod -l component=ovn-controller -o jsonpath='{.items[0].metadata.name}')
+   kubectl -n openstack exec "$POD" -- ovn-sbctl --db=tcp:ovn-ovsdb-sb.openstack.svc.cluster.local:6642 show
    # 期望看到两台 Chassis（k8s-ovn-dev-master / k8s-ovn-dev-worker）
    sudo ovs-vsctl show                       # VM 内 OVS 存在 br-int
    ```
@@ -83,5 +84,5 @@
 - 本轮未创建 `k8s-ovn-dev` ENV；首次实跑需要验证：镜像拉取、chart 的 NB/SB FQDN、controller 通过 hostPath 访问 VM OVS、chassis 数量与等待时间。
 - `quay.nju.edu.cn` 是外部镜像源；如不可用，需要将清单里的镜像改到一个 guest 可达的 registry 再 apply。
 - OVN DB 使用 emptyDir；删 Pod 会丢失 OVN 逻辑网络配置。
-- 未能确认 OpenStack-Helm chart 的 `ovn-controller` 在「OVS 在 VM、但 controller 在 Pod」下所有 init 行为（例如 `kubectl annotate node`、OVS system-id 同步）；首次实测如失败，优先看 `~/k8s-ovn-logs/ovn-diagnostics.txt` 与 `kubectl -n ovn describe pod`。
+- 未能确认 OpenStack-Helm chart 的 `ovn-controller` 在「OVS 在 VM、但 controller 在 Pod」下所有 init 行为（例如 `kubectl annotate node`、OVS system-id 同步）；首次实测如失败，优先看 `~/k8s-ovn-logs/ovn-diagnostics.txt` 与 `kubectl -n openstack describe pod`。
 - 这里只部署 OVN 控制面/控制器，**没有**把 OVN 接成 k8s CNI，也没有创建逻辑交换机/端口；需要业务侧用 `ovn-nbctl` 等自行创建。

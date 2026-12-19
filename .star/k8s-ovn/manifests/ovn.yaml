@@ -1,17 +1,17 @@
 # OpenStack-Helm OVN chart 渲染结果（kubectl apply）
 # 来源: github.com/openstack/openstack-helm  ovn chart 2026.2.0（commit 4a7bb31，appVersion v23.3.0）
-# 渲染: helm 3.16.3, `helm template ovn . --namespace ovn -f values.yaml`
+# 渲染: helm 3.16.3, `helm template ovn . --namespace openstack -f values.yaml`
 # 本文件相对上游 chart 的改动（见 .star/k8s-ovn/README.md）：
 #   - 镜像指向 quay.nju.edu.cn/airshipit（quay.io 在 254 guest 不可稳定访问；m.daocloud.io 不镜像 airshipit）
 #   - OVS 由 VM 内 apt 安装，移除了 ovn-controller 对 openvswitch Pod DaemonSet 的等待
 #   - NB/SB 改为 headless Service，匹配 chart 使用的 StatefulSet Pod FQDN
 #   - 关闭 PVC（emptyDir，测试环境可丢弃 OVN DB）、打开 control-plane toleration、fqdn=false
-#   - get-gw-enabled 使用 ovn 镜像（自带 kubectl）；Namespace 对象由本 profile 添加
+#   - get-gw-enabled 使用 ovn 镜像（自带 kubectl）；Namespace/openstack 对象由本 profile 添加
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: ovn
+  name: openstack
   labels:
     app.kubernetes.io/name: ovn
 ---
@@ -20,28 +20,28 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/deployment-northd.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ovn-northd
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/statefulset-ovsdb-nb.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ovn-ovsdb-nb
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/statefulset-ovsdb-sb.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: ovn-ovsdb-sb
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/daemonset-controller.yaml
 ---
@@ -199,7 +199,7 @@ data:
     
     # Configure OVN remote
     
-    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.openstack.svc.cluster.local:6642"
     
     # Configure OVN values
     ovs-vsctl set open . external-ids:rundir="/var/run/openvswitch"
@@ -371,7 +371,7 @@ data:
     
     # Configure OVN remote
     
-    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+    ovs-vsctl set open . external-ids:ovn-remote="tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.openstack.svc.cluster.local:6642"
     
     # Configure OVN values
     ovs-vsctl set open . external-ids:rundir="/var/run/openvswitch"
@@ -426,7 +426,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: ovn-controller-list-nodes-role-ovn
+  name: ovn-controller-list-nodes-role-openstack
 rules:
 - apiGroups: [""]
   resources: ["nodes"]
@@ -444,31 +444,31 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 - kind: ServiceAccount
   name: ovn-controller-gw
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/daemonset-controller.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: ovn-controller-list-nodes-rolebinding-ovn
+  name: ovn-controller-list-nodes-rolebinding-openstack
 subjects:
 - kind: ServiceAccount
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 roleRef:
   kind: ClusterRole
-  name: ovn-controller-list-nodes-role-ovn
+  name: ovn-controller-list-nodes-role-openstack
   apiGroup: rbac.authorization.k8s.io
 ---
 # Source: ovn/templates/daemonset-controller.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: ovn-ovn-ovn-controller
-  namespace: ovn
+  name: ovn-openstack-ovn-controller
+  namespace: openstack
 rules:
   - apiGroups:
       - ""
@@ -488,8 +488,8 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: ovn-ovn-ovn-northd
-  namespace: ovn
+  name: ovn-openstack-ovn-northd
+  namespace: openstack
 rules:
   - apiGroups:
       - ""
@@ -510,7 +510,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 rules:
 - apiGroups:
   - discovery.k8s.io
@@ -524,7 +524,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: ovn-northd
-  namespace: ovn
+  namespace: openstack
 rules:
 - apiGroups:
   - discovery.k8s.io
@@ -538,7 +538,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: ovn-ovsdb
-  namespace: ovn
+  namespace: openstack
 rules:
 - apiGroups:
   - "apps"
@@ -559,38 +559,38 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: ovn-ovn-ovn-controller
-  namespace: ovn
+  name: ovn-openstack-ovn-controller
+  namespace: openstack
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: ovn-ovn-ovn-controller
+  name: ovn-openstack-ovn-controller
 subjects:
   - kind: ServiceAccount
     name: ovn-controller
-    namespace: ovn
+    namespace: openstack
 ---
 # Source: ovn/templates/deployment-northd.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: ovn-ovn-ovn-northd
-  namespace: ovn
+  name: ovn-openstack-ovn-northd
+  namespace: openstack
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: ovn-ovn-ovn-northd
+  name: ovn-openstack-ovn-northd
 subjects:
   - kind: ServiceAccount
     name: ovn-northd
-    namespace: ovn
+    namespace: openstack
 ---
 # Source: ovn/templates/rolebinding-controller.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -598,17 +598,17 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: ovn-controller
-  namespace: ovn
+  namespace: openstack
 - kind: ServiceAccount
   name: ovn-controller-gw
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/rolebinding-northd.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: ovn-northd
-  namespace: ovn
+  namespace: openstack
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -616,14 +616,14 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: ovn-northd
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/rolebinding-ovsdb.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: ovn-ovsdb
-  namespace: ovn
+  namespace: openstack
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -631,10 +631,10 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: ovn-ovsdb-nb
-  namespace: ovn
+  namespace: openstack
 - kind: ServiceAccount
   name: ovn-ovsdb-sb
-  namespace: ovn
+  namespace: openstack
 ---
 # Source: ovn/templates/service-ovsdb-nb.yaml
 apiVersion: v1
@@ -683,7 +683,7 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   annotations:
-    configmap-bin-hash: 9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d
+    configmap-bin-hash: 859ee297030d7f96dc53628ff6c6c6508e708dfde86b459377355c51729bf5b6
     openstackhelm.openstack.org/release_uuid: ""
   labels:
     app.kubernetes.io/component: ovn-controller
@@ -707,7 +707,7 @@ spec:
   template:
     metadata:
       annotations:
-        configmap-bin-hash: 9a60b3ba8bf3d007697534d06f1c2608e43dea287cd4ca7195cfbf999f95c540
+        configmap-bin-hash: 8d45e1490a8c9d73d38a65465f33e9997a43577e32f7765e4dc2d6dd8548a5ac
         openstackhelm.openstack.org/release_uuid: ""
         secret-etc-hash: 5ff6453d83c9ec32b7d34e2dad1b22571379a48ed5c5d30b3acedfe90db8c648
       labels:
@@ -805,7 +805,7 @@ spec:
         - name: PATH
           value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
         - name: DEPENDENCY_SERVICE
-          value: ovn:ovn-ovsdb-sb
+          value: openstack:ovn-ovsdb-sb
         - name: DEPENDENCY_DAEMONSET
           value: ""
         - name: DEPENDENCY_CONTAINER
@@ -944,7 +944,7 @@ spec:
         app.kubernetes.io/instance: ovn
       annotations:
         "openstackhelm.openstack.org/release_uuid": ""
-        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+        configmap-bin-hash: "859ee297030d7f96dc53628ff6c6c6508e708dfde86b459377355c51729bf5b6"
     spec:
       serviceAccountName: ovn-northd
       
@@ -978,7 +978,7 @@ spec:
             - name: PATH
               value: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/
             - name: DEPENDENCY_SERVICE
-              value: "ovn:ovn-ovsdb-nb,ovn:ovn-ovsdb-sb"
+              value: "openstack:ovn-ovsdb-nb,openstack:ovn-ovsdb-sb"
             - name: DEPENDENCY_DAEMONSET
               value: ""
             - name: DEPENDENCY_CONTAINER
@@ -1019,9 +1019,9 @@ spec:
           
           env:
             - name: OVN_NORTH
-              value: "tcp:ovn-ovsdb-nb-0.ovn-ovsdb-nb.ovn.svc.cluster.local:6641"
+              value: "tcp:ovn-ovsdb-nb-0.ovn-ovsdb-nb.openstack.svc.cluster.local:6641"
             - name: OVN_SOUTH
-              value: "tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.ovn.svc.cluster.local:6642"
+              value: "tcp:ovn-ovsdb-sb-0.ovn-ovsdb-sb.openstack.svc.cluster.local:6642"
             - name: OVN_DAEMONSET_VERSION
               value: "3"
             - name: OVN_KUBERNETES_NAMESPACE
@@ -1078,7 +1078,7 @@ spec:
         app.kubernetes.io/instance: ovn
       annotations:
         "openstackhelm.openstack.org/release_uuid": ""
-        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+        configmap-bin-hash: "859ee297030d7f96dc53628ff6c6c6508e708dfde86b459377355c51729bf5b6"
     spec:
       serviceAccountName: ovn-ovsdb-nb
       
@@ -1255,7 +1255,7 @@ spec:
         app.kubernetes.io/instance: ovn
       annotations:
         "openstackhelm.openstack.org/release_uuid": ""
-        configmap-bin-hash: "9b855ce2d06cc500379da955aab94d5ff2ae5d09a6b5b8b255dc637cc207d42d"
+        configmap-bin-hash: "859ee297030d7f96dc53628ff6c6c6508e708dfde86b459377355c51729bf5b6"
     spec:
       serviceAccountName: ovn-ovsdb-sb
       

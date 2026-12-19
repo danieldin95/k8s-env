@@ -117,7 +117,7 @@
 - 镜像：`quay.io/airshipit/ovn:ubuntu_noble` 实测为 Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9；与 VM 内 Ubuntu 24.04 的 `openvswitch-switch 3.3.9`、`ovn-* 24.03.8` 对齐。254 guest 直连 quay.io 不稳定、`m.daocloud.io` 不镜像 airshipit；本轮用 `quay.nju.edu.cn/airshipit/...`（从 254 与 guest 均可达，已实际拉取 ovn/kubernetes-entrypoint 镜像；ceph-config-helper 已用 ovn 镜像替代）。
 - 文件：`.star/k8s-ovn/{postcreate.sh,config.env,README.md,manifests/ovn.yaml}`、`.star/env.ovn.json`；样例环境 `k8s-ovn-dev`、`10.78.0.0/24`、VNI 10002。
 - 基础 k8s 脚本扩展（向后兼容）：`OVERLAY_SUBNET`/`OVERLAY_MTU` 支持环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时延后结果行。
-- 清单改动：镜像源、去掉对 openvswitch Pod 的启动依赖、NB/SB Service 改 headless（Pod FQDN 可解析）、关闭 PVC（emptyDir）、打开 control-plane toleration、使用短 hostname、get-gw-enabled 使用 ovn 镜像、加 Namespace。
+- 清单改动：镜像源、去掉对 openvswitch Pod 的启动依赖、NB/SB Service 改 headless（Pod FQDN 可解析）、关闭 PVC（emptyDir）、打开 control-plane toleration、使用短 hostname、get-gw-enabled 使用 ovn 镜像、加 `Namespace/openstack`（`OVN_NAMESPACE` 默认 `openstack`）。
 - 验证状态：仅完成 chart 渲染、镜像版本检查、quay.nju 连通性/镜像拉取和 `kubectl apply --dry-run=client`（现有 k8s 节点）；**未创建 `k8s-ovn-dev` ENV、未实跑 bootstrap**。首次实跑需重点检查 NB/SB FQDN、controller 经 hostPath 控制 VM 内 OVS、两台 chassis 注册及镜像拉取耗时。
 - 已知/待定：OVN DB 为 emptyDir（重启丢失逻辑配置）；OVN geneve 默认走管理网卡（chart `network.interface.tunnel: null`），未改为 overlay；`ovn-*` 版本/镜像源若变化需重新渲染清单。
 
