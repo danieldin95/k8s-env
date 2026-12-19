@@ -167,9 +167,10 @@ install_ovs() {
 # 继续复用 k8s profile 的完整引导；结果行延后到本脚本最后统一输出。
 run_base_k8s() {
   log "running base k8s bootstrap (post-create result deferred)"
-  export OVERLAY_SUBNET OVERLAY_MTU
+  export OVERLAY_SUBNET OVERLAY_MTU KUBE_APT
   if ! K8S_BOOTSTRAP_DEFER_RESULT=1 \
     OVERLAY_SUBNET="$OVERLAY_SUBNET" OVERLAY_MTU="$OVERLAY_MTU" \
+    KUBE_APT="$KUBE_APT" \
     bash "$BASE/postcreate.sh"; then
     die "base k8s bootstrap failed; see $HOME/k8s-env-logs"
   fi

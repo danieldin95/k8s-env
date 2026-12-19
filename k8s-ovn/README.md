@@ -56,6 +56,7 @@
 - OVN 的 geneve 封装默认走 chart 的 `network.interface.tunnel: null`，即 VM 默认路由网卡（管理网卡，`192.168.236.x`）。这与 k8s Flannel 使用的 `10.78.0.0/24` overlay 相互独立；如需 OVN 走 overlay，可在 chart values 里设置隧道网卡后重新渲染（尚未实测）。
 - OVN DB、northd、controller 全部在 **k8s 上**；OVS 内核/用户态进程在 **VM 内**。
 - Ubuntu apt 源默认切到 `http://mirrors.nju.edu.cn/ubuntu`（`UBUNTU_MIRROR`）：254 guest 访问 `archive.ubuntu.com` 经常 read reset / 超时（本轮首次实跑即因此 apt update 失败）；设为空可保持镜像源。
+- Kubernetes apt 源默认用 `https://mirrors.aliyun.com/kubernetes-new/core/stable/v1.38/deb/`（`KUBE_APT`）：guest 从 `pkgs.k8s.io` 取 `Release.key` 偶发失败（本轮 worker 实测）；Aliyun 镜像仍提供 `1.38.0-1.1`。
 
 ## 使用
 
