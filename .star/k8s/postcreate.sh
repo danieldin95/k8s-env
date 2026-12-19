@@ -557,8 +557,10 @@ run_master() {
     else
       die "existing control plane is present but not healthy; delete and recreate the ENV (no automatic kubeadm reset on master)"
     fi
-  elif as_root sh -c 'test -d /etc/kubernetes/manifests && [ -n "$(ls -A /etc/kubernetes/manifests 2>/dev/null)" ]'; then
-    die "partial control plane state found (/etc/kubernetes/manifests is not empty but admin.conf is missing); delete and recreate the ENV"
+  # The kubelet package ships /etc/kubernetes/manifests/.kubelet-keep (an empty
+  # hidden placeholder), so only real static Pod manifests count as leftovers.
+  elif as_root sh -c 'test -d /etc/kubernetes/manifests && [ -n "$(find /etc/kubernetes/manifests -maxdepth 1 -type f -name "*.yaml" 2>/dev/null)" ]'; then
+    die "partial control plane state found (/etc/kubernetes/manifests contains static Pod manifests but admin.conf is missing); delete and recreate the ENV"
   fi
 
   if (( need_init == 1 )); then
