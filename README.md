@@ -143,7 +143,6 @@ Redis、Harbor 和 Ceph 的参数见第一步，其余三套见下表。
 ### 4. 项目、密钥与 Post-create commands
 
 同一 ENV 的所有实例共用下列项目配置。登录公钥和部署密钥按前面的资源表选择。
-Redis、Harbor 和 Ceph 样例当前使用 `verify/redis-harbor-ceph-1221`，合入主分支后可改为 `main`。
 
 | 表单项 | 填写内容 |
 | --- | --- |
