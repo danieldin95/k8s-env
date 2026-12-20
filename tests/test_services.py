@@ -1,0 +1,137 @@
+"""Exercise the service profiles without touching systemd or the network."""
+import io
+import json
+import tempfile
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from ceph import bootstrap as ceph
+from common.context import ENV_LABEL
+from common.guest import topology
+from common.peers import identity, receive
+from harbor import bootstrap as harbor
+from redis import bootstrap as redis
+
+
+def member(name, index=1):
+    return topology(name, f"{ENV_LABEL}=lab\nnodes=3\n{name}=true\nindex={index}", "10.80.0.0/24")
+
+
+class Services(unittest.TestCase):
+    def test_topology(self):
+        for name in ("ceph", "redis", "harbor"):
+            spec = json.loads((ROOT / f"env.{name}.json").read_text())
+            network, = spec["networks"]
+            for i, vm in enumerate(spec["members"], 1):
+                labels = {**vm["labels"], ENV_LABEL: spec["name"], "nodes": len(spec["members"])}
+                text = "\n".join(f"{k}={v}" for k, v in labels.items())
+                node = topology(name, text, network["prefix"])
+                self.assertEqual(node.name, vm["name"])
+                self.assertEqual(node.index, i)
+                self.assertEqual(node.ip, network["prefix"].split(".0/")[0]+f".{i+1}")
+                for bad in (text.replace("index=", "id="), text+"\nworker=true",
+                            text+"\nindex=1", text.replace("nodes=", "nodes=9")):
+                    with self.assertRaises(ValueError):
+                        topology(name, bad, network["prefix"])
+                with self.assertRaises(ValueError):
+                    topology(name, text, "0.0.0.0/0")
+
+    def test_enrollment(self):
+        self.assertEqual(identity(member("redis"), 3), ["lab", "redis", 3])
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(b'"incomplete"')
+        with self.assertRaises(ValueError):
+            receive(sock)
+
+    def test_redis(self):
+        ips = member("redis").ips
+        for i, ip in enumerate(ips, 1):
+            files = redis.configs(member("redis", i), "dummy")
+            self.assertIn(f"bind 127.0.0.1 {ip}", files["redis"])
+            self.assertIn("masterauth dummy", files["redis"])
+            self.assertEqual("replicaof " in files["redis"], i != 1)
+            self.assertIn("sentinel monitor polar 10.80.0.2 6379 2", files["sentinel"])
+            self.assertIn("requirepass dummy", files["sentinel"])
+
+        def cli(ip, port, cmd, sub, *args):
+            if port == 6379:
+                if ip == ips[0]:
+                    return "role:master\r\nconnected_slaves:2"
+                return f"role:slave\r\nmaster_host:{ips[0]}\r\nmaster_link_status:up"
+            return quorum if sub == "ckquorum" else f"{ips[0]}\n6379"
+        quorum = "OK 3 usable Sentinels."
+        self.assertTrue(redis.ready(cli, ips))
+        quorum = "OK 2 usable Sentinels."
+        self.assertFalse(redis.ready(cli, ips))
+
+    def test_ceph(self):
+        cfg = ceph.config("a5619352-4960-4384-beae-ccc8aaca8e0f", member("ceph").ips,
+                          "10.80.0.0/24", 8)
+        self.assertNotIn("/dev/", cfg)
+        self.assertIn("bluestore block size = 8589934592", cfg)
+        self.assertIn("osd pool default size = 3", cfg)
+        state = dict(quorum_names=["ceph3", "ceph1", "ceph2"],
+                     mgrmap=dict(available=True, standbys=[{}, {}]),
+                     osdmap=dict(num_osds=3, num_up_osds=3, num_in_osds=3),
+                     health=dict(status="HEALTH_OK"),
+                     pgmap=dict(num_pgs=9, pgs_by_state=[dict(state_name="active+clean", count=9)]))
+        self.assertTrue(ceph.healthy(state))
+        state["mgrmap"] = dict(available=True, num_standbys=2)
+        self.assertTrue(ceph.healthy(state))
+        state["mgrmap"]["num_standbys"] = 1
+        self.assertFalse(ceph.members_ready(state))
+        state["mgrmap"]["num_standbys"] = 2
+        state["pgmap"]["num_pgs"] = 10
+        self.assertFalse(ceph.healthy(state))
+        state["osdmap"]["num_up_osds"] = 2
+        self.assertFalse(ceph.members_ready(state))
+
+    def test_download(self):
+        from contextlib import nullcontext
+
+        class Transfer:
+            def limit(self, _):
+                return nullcontext()
+
+            def run(self, *args, **kwargs):
+                if "-H" in args:
+                    return "https://release-assets.githubusercontent.com/test"
+                first, last = map(int, args[args.index("-r")+1].split("-"))
+                path = args[args.index("-o")+1]
+                path.write_bytes(bytes([first // (8 * 2**20)]) * (last - first + 1))
+                return self.code
+
+        transfer = Transfer()
+        cfg = {"HARBOR_ASSET_ID": "1", "HARBOR_BYTES": str(8 * 2**20 + 5)}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(harbor, "ROOT", Path(tmp)):
+            archive = Path(tmp) / "bundle"
+            transfer.code = "206"
+            harbor.download(transfer, cfg, archive)
+            self.assertEqual(archive.stat().st_size, int(cfg["HARBOR_BYTES"]))
+            self.assertEqual(archive.read_bytes()[-6:], bytes([0, 1, 1, 1, 1, 1]))
+            transfer.code = "200"
+            with self.assertRaises(ValueError):
+                harbor.download(transfer, cfg, archive)
+
+    def test_harbor(self):
+        ip = "10.81.0.2"
+        template = ("hostname: old\nhttps:\n  certificate: old\n  private_key: old\n"
+                    "harbor_admin_password: old\ndatabase:\n  password: old\ndata_volume: old")
+        result = harbor.render(template, ip, "admin-test", "database-test")
+        self.assertNotIn("old", result)
+        self.assertIn("  password: database-test", result)
+        with self.assertRaises(ValueError):
+            harbor.render(template+"\nhostname: duplicate", ip, "a", "b")
+        ports = harbor.private_ports("      - 80:8080\n      - 443:8443\n", ip)
+        self.assertEqual(ports.count(ip+":"), 2)
+        with self.assertRaises(ValueError):
+            harbor.private_ports("      - 80:8080", ip)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -71,20 +71,21 @@ def monitor(rt, node, cfg, size, keys):
           mode=0o644)
     write(CONF/"ceph.client.admin.keyring", keys["admin"])
     path = directory("mon", node.name)
-    keyring, monmap = path/"initial.keys", path/"initial.map"
-    write(keyring, keys["mon"], "ceph")
-    args = []
-    for i, addr in enumerate(addresses(node.ips), 1):
-        args.extend(["--addv", f"ceph{i}", addr])
-    rt.run("monmaptool", "--create", "--enable-all-features", "--fsid", keys["fsid"],
-           *args, monmap)
-    shutil.chown(monmap, user="ceph", group="ceph")
-    try:
+    # ceph-mon --mkfs may return 0 without initializing a non-empty data directory.
+    with tempfile.TemporaryDirectory(dir="/run") as tmp:
+        shutil.chown(tmp, user="ceph", group="ceph")
+        keyring, monmap = Path(tmp)/"initial.keys", Path(tmp)/"initial.map"
+        write(keyring, keys["mon"], "ceph")
+        args = []
+        for i, addr in enumerate(addresses(node.ips), 1):
+            args.extend(["--addv", f"ceph{i}", addr])
+        rt.run("monmaptool", "--create", "--enable-all-features", "--fsid", keys["fsid"],
+               *args, monmap)
+        shutil.chown(monmap, user="ceph", group="ceph")
         rt.run("runuser", "-u", "ceph", "--", "ceph-mon", "--mkfs", "-i", node.name,
                "--keyring", keyring, "--monmap", monmap, timeout=90, sensitive=True)
-    finally:
-        keyring.unlink(missing_ok=True)
-        monmap.unlink(missing_ok=True)
+    if not (path / "store.db").is_dir() or not (path / "keyring").is_file():
+        raise RuntimeError("ceph-mon did not initialize its data directory")
     rt.service("enable", "--now", f"ceph-mon@{node.name}", timeout=90)
 
 
@@ -118,7 +119,7 @@ def members_ready(status):
     osds = status.get("osdmap", {})
     mgr = status.get("mgrmap", {})
     return (sorted(status.get("quorum_names", [])) == ["ceph1", "ceph2", "ceph3"]
-            and mgr.get("available") and len(mgr.get("standbys", [])) == 2
+            and mgr.get("available") and mgr.get("num_standbys", len(mgr.get("standbys", []))) == 2
             and all(osds.get(field) == 3 for field in ("num_osds", "num_up_osds", "num_in_osds")))
 
 
@@ -167,6 +168,8 @@ def main():
         return json.loads(rt.run("ceph", "status", "-f", "json", timeout=15))
 
     rt.wait("MON quorum", 300, lambda: len(status().get("quorum_names", [])) == 3)
+    if node.index == 1:
+        rt.run("ceph", "config", "set", "mon", "auth_allow_insecure_global_id_reclaim", "false")
     manager(rt, node.name)
     osd(rt, size)
     verify(rt, node, status)

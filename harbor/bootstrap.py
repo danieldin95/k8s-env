@@ -1,4 +1,5 @@
 """Install the pinned Harbor bundle and exercise its HTTPS registry."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
 import io
@@ -13,6 +14,7 @@ import ssl
 import sys
 import tarfile
 import tempfile
+from urllib.parse import urlsplit
 
 from common.guest import prepare, write
 from common.runtime import entry, log
@@ -59,16 +61,46 @@ def certificates(rt, ip):
     shutil.copyfile(CA, trust / "ca.crt")
 
 
+def download(rt, cfg, archive):
+    # Resolve once. Keep the temporary signed URL out of argv and logs.
+    asset = int(cfg["HARBOR_ASSET_ID"])
+    size = int(cfg["HARBOR_BYTES"])
+    url = f"https://api.github.com/repos/goharbor/harbor/releases/assets/{asset}"
+    options = ["curl", "-fsS", "--proto", "=https", "--retry", "5",
+               "--retry-all-errors", "--connect-timeout", "10", "--max-time", "100"]
+    with rt.limit(1800), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+        location = rt.run(*options, "-H", "Accept: application/octet-stream", "-o", "/dev/null",
+                          "-w", "%{redirect_url}", url, timeout=180, sensitive=True)
+        if (urlsplit(location).hostname != "release-assets.githubusercontent.com"
+                or not location.startswith("https://") or any(c in location for c in '"\\\r\n')):
+            raise ValueError("unexpected GitHub release redirect")
+        request = f'url = "{location}"\n'.encode()
+        chunk = 8 * 2**20
+
+        def fetch(start):
+            end = min(start + chunk, size)
+            path = Path(tmp) / str(start)
+            code = rt.run(*options, "--config", "-", "-r", f"{start}-{end-1}",
+                          "--max-filesize", end-start, "-o", path, "-w", "%{response_code}",
+                          data=request, timeout=680, sensitive=True)
+            if code != "206" or path.stat().st_size != end-start:
+                raise ValueError(f"unexpected Harbor range response at byte {start}")
+            return path
+
+        with ThreadPoolExecutor(max_workers=6) as pool, archive.open("wb") as dest:
+            for part in pool.map(fetch, range(0, size, chunk)):
+                with part.open("rb") as stream:
+                    shutil.copyfileobj(stream, dest)
+                part.unlink()
+
+
 def install(rt, cfg, ip, admin):
     version = cfg["HARBOR_VERSION"]
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("invalid Harbor version")
     archive = ROOT / "installer.tgz"
-    url = (f"https://github.com/goharbor/harbor/releases/download/{version}/"
-           f"harbor-offline-installer-{version}-amd64.tgz")
     log(f"downloading {version} offline installer")
-    rt.run("curl", "-fsSL", "--proto", "=https", "--retry", "3", "--connect-timeout", "15",
-           "--max-time", "1600", "-o", archive, url, timeout=1800)
+    download(rt, cfg, archive)
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != cfg["HARBOR_SHA256"]:
             raise ValueError("Harbor installer checksum mismatch")
