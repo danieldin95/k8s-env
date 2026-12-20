@@ -3,7 +3,7 @@
 > 只记录本项目相关事实与实测结论；平台契约（bootstrap、postCreate、结果判定）见
 > lightstar 仓库的 `docs/automation/SKILL.md`，设计见 `docs/k8s-env.md`（本独立仓库里这两个链接需按 lightstar 仓库路径阅读）。
 >
-> **状态：** k8s profile 于 2026-12-19 在 254 实测通过（运行环境代码 `3a17824`）；k8s-ovn profile 于 2026-12-19 晚实跑通过（验证环境代码 `a13a6f3`，之后仓库补写 OpenFlow/br-ex/超时修复）。
+> **状态：** 2026-12-20 完成 k8s 跨宿主机验证（`b8e10b6`，见 §8.1）。2026-12-19 完成 k8s 同宿主机验证（`3a17824`）与 k8s-ovn 验证（`a13a6f3`，之后补写 OpenFlow/br-ex/超时修复）。
 
 ## 1. 标识
 
@@ -39,7 +39,8 @@
 | `JOIN_PORT` | `18080` | master 临时 rendezvous，仅绑 overlay IP |
 | `JOIN_TOKEN_TTL` | `60m` | join token；master 在节点 Ready 后删除（日志：`join token deleted`） |
 | `WAIT_JOIN_SECONDS` | `1800` | worker 等 join.json 上限 |
-| `WAIT_READY_SECONDS` | `1200` | master 从 token 创建起等两节点 Ready 上限 |
+| `/etc/polar` 的 `nodes` | 平台自动注入 | 总实例数（2–16），包含 1 个 master。OVN 的 chassis 目标数与其一致 |
+| `WAIT_READY_SECONDS` | `1200` | master 从 token 创建起等待预期节点 Ready 的上限 |
 | `GLOBAL_BUDGET_SECONDS` | `3600` | 脚本全局预算 |
 | `KUBELET_RESOLV_CONF` | 留空（自动） | 实测 `/etc/resolv.conf` 为 systemd-resolved stub，脚本自动设为 `/run/systemd/resolve/resolv.conf` |
 
@@ -70,8 +71,13 @@
 | 日志 | bootstrap 输出进入串口与 `/var/log/star-bootstrap.log`（平台自动） |
 | 诊断目录 | `~/k8s-env-logs/`（run.log、apt.log、kubeadm 日志/脱敏副本、diagnostics.txt、summary-master/worker.txt 等） |
 | 控制台摘要行 | `automation_RESULT rc=0`（每个成员唯一一行，仅成功时） |
-| 就绪判据 | 两成员 `stage=post-create state=done` 且各出现唯一 `automation_RESULT rc=0`；master 在两个节点 Ready 后才返回 |
-| 集群判据 | `kubectl get nodes -o wide` 两节点 Ready，INTERNAL-IP 为 overlay（`10.77.0.2` / `10.77.0.3`），kubelet 版本 `v1.38.0`，运行时 `containerd://2.2.1` |
+| 就绪判据 | 各成员 `stage=post-create state=done` 且各出现唯一 `automation_RESULT rc=0`。master 等待本环境的 master 和 worker 达到预期数量并全部 Ready |
+| 集群判据 | `kubectl get nodes -o wide` 各节点 Ready，INTERNAL-IP 为 overlay，kubelet 版本 `v1.38.0`，运行时 `containerd://2.2.1` |
+
+每台虚机从 `/etc/polar` 读取 `master=true` 或 `worker=true`，从 `lightstar.io/cluster-environment`
+读取共用环境名，从 `nodes` 读取总实例数。hostname 仅用作节点名称。
+`bash tests/members.sh` 离线覆盖角色判断、环境名提取、join 配置、节点就绪及 OVN 计数。
+下文实机记录均为单 worker 场景。
 
 ## 6. 时间线（实测，2026-12-19）
 
@@ -110,6 +116,15 @@
 - 网络：跨节点 pod 互 ping（1372 字节）0% 丢包；服务 DNS 解析正常。测试 namespace 已删除。
 - 清理：`u24-probe` 探测环境、首个失败环境已删除；首个失败环境由 VNI 冲突造成，见 §7。
 
+### 8.1 跨宿主机验证（2026-12-20）
+
+- PolarStar API 创建 `k8s-cross-1220`，使用项目版本 `b8e10b6`、`u24c4g` 模板、私有 VXLAN `10.77.0.0/24`、VNI 10023、MTU 1450。master 位于 `node-254`，worker 位于 `node-250`。管理面建机 11 秒，从提交到两节点 Ready 约 10 分 19 秒。
+- 两端 `post-create done`，各输出一次 `automation_RESULT rc=0`。Kubernetes v1.38.0、containerd 2.2.1。两个节点 InternalIP 分别为 `10.77.0.2` 和 `10.77.0.3`，API 地址为 `https://10.77.0.2:6443`。
+- 两端 Flannel MTU 1400。测试 Pod `10.244.0.2` 与 `10.244.1.4` 互 ping，1372 字节负载双向各 5 次，零丢包。两端解析集群 DNS 成功，master Pod 经 Service 域名和 ClusterIP 访问 worker HTTP 服务均成功。
+- 现场发现 kubeadm 输出单个 `BootstrapToken` 对象时，旧解析器将列表视为空。短时 join 令牌已自动删除，默认令牌仍存在。现场已删除默认令牌并确认剩余数量为零。另一个问题是 worker 完成注册时 Flannel 文件尚未生成，摘要采集触发了 ERR trap，稍后文件正常生成。
+- 清理了测试命名空间、整个 ENV、跨节点私有网段及临时分发到 `node-250` 的镜像和模板。复跑前需重新准备该节点的目录资源。
+- 后续修复通过 `bash tests/bootstrap.sh` 离线验证，覆盖对象流、数组、空结果、查询失败、删除后复查及 Flannel 文件缺失和就绪两种状态。本次实机结果对应修复前的版本。
+
 ## 9. k8s-ovn profile（2026-12-19 实跑通过）
 
 - 目标：OVS 安装在 VM 内；OVN 控制面/控制器部署在 k8s 上；OVN 不是 k8s CNI，Flannel 继续负责 Pod/Service 网络。
@@ -131,6 +146,6 @@
 ## 10. 维护
 
 - 维护者：daniel
-- 最后验证：2026-12-19，254 PolarStar（LightStar/PolarStar 2.1.0）；k8s profile 运行代码 `3a17824`，k8s-ovn profile 验证环境代码 `a13a6f3`（之后补 OpenFlow/br-ex/超时修复）
+- 最后验证：2026-12-20，254 / 250（LightStar/PolarStar 2.1.0）；k8s profile 运行代码 `b8e10b6`，k8s-ovn profile 验证环境代码 `a13a6f3`（之后补 OpenFlow/br-ex/超时修复）
 - 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
-- 复跑：删除 ENV 后按 README「快速开始」重建；本轮之后仅更新了文档与 `env.json`（VNI 10001），重跑前请确认已提交/推送。
+- 复跑前按 README「快速开始」确认目标节点、模板、VNI 和项目 ref。

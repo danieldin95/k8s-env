@@ -1,6 +1,6 @@
 # k8s-ovn profile（k8s + OVS + OVN）
 
-在 k8s-env 的 `1 master + 1 worker` 基础上增加一套独立的 OVS/OVN：
+在 k8s-env 的单 master、多 worker 集群上增加一套独立的 OVS/OVN：
 
 - **OVS 安装在 VM 内**：每个成员的 VM 用 apt 安装 `openvswitch-switch`，启动 `ovsdb-server` / `ovs-vswitchd`，并建 `br-int` 与空的 `br-ex`。OVS 不在 Pod 内。
 - **OVN 部署在 k8s 上**：`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都作为 Kubernetes 工作负载运行。
@@ -31,7 +31,7 @@
 1. 每个成员先在 VM 内安装并启动 OVS、建 `br-int`、确保 OVS `system-id`。
 2. 复用 `k8s/postcreate.sh` 完成 k8s（kubeadm + Flannel）；本 profile 把基础结果行延后（`K8S_BOOTSTRAP_DEFER_RESULT=1`），最终只输出一行 `automation_RESULT rc=0`。
 3. master 给节点打 `openstack-network-node=enabled`、`openvswitch=enabled`，`kubectl apply -n openstack -f k8s-ovn/manifests/ovn.yaml`。
-4. master 等待 NB/SB/northd/ovn-controller Rollout 完成，并通过 `ovn-sbctl show` 等待两个 chassis 注册；worker 在 OVS 安装并加入 k8s 后结束。
+4. master 等待 NB/SB/northd/ovn-controller Rollout 完成，并通过 `ovn-sbctl show` 等待每个实例对应的 chassis 注册。worker 在 OVS 安装并加入 k8s 后结束。
 5. 失败时诊断写到 `~/k8s-ovn-logs/`（基础 k8s 仍在 `~/k8s-env-logs/`）。
 
 ### 基础 k8s 脚本的两个向后兼容扩展
@@ -65,6 +65,11 @@
 - Kubernetes apt 源默认用 `https://mirrors.aliyun.com/kubernetes-new/core/stable/v1.38/deb/`（`KUBE_APT`）：guest 从 `pkgs.k8s.io` 取 `Release.key` 偶发失败（本轮 worker 实测）；Aliyun 镜像仍提供 `1.38.0-1.1`。
 
 ## 使用
+
+默认样例是两个实例。扩展到三个实例时，在 Create Env 给一台填写 `master=true`，另两台分别填写
+`worker=true`。三个实例接入 `10.78.0.0/24`，共用 `bash k8s-ovn/postcreate.sh`。
+脚本从 `/etc/polar` 读取角色和平台自动写入的 `nodes=3`，等待三个 Ready 节点和三台 Chassis。
+实例名不影响角色。多 worker 场景目前仅做了离线验证。
 
 1. 用 `env.ovn.json` 创建（`name=k8s-ovn-dev`；不要与已有环境重名，VNI 10002 未被占用）：
 

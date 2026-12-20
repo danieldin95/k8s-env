@@ -1,8 +1,11 @@
 # k8s-env
 
-用 PolarStar 托管多成员 ENV 启动一个最小的 **1 master + 1 worker** Kubernetes 集群。
+用 PolarStar 托管多成员 ENV 启动 **1 个 master 和 1–15 个 worker** 的 Kubernetes 集群。
 
-> **状态：已在 254 PolarStar 上实测通过（2026-12-19）。**
+> **状态：已在两台宿主机上完成跨节点实测（2026-12-20）。**
+> `node-254` 上的 master 与 `node-250` 上的 worker 均 Ready，跨宿主机 Pod 互通、DNS 和 Service 访问通过。实测版本与引导脚本修复范围见 [PROJECT.md](PROJECT.md)。
+>
+> 2026-12-19 的同宿主机验证使用 254 PolarStar。
 > `k8s-dev` ENV 的两个成员 bootstrap 均以 `automation_RESULT rc=0` 结束，两节点 Ready，
 > Flannel / CoreDNS 正常，跨节点 pod 互 ping（1372 字节）与集群 DNS 验证通过。
 > 实测记录、耗时和踩坑见 [PROJECT.md](PROJECT.md)。
@@ -20,8 +23,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 环境 | 一个 PolarStar 托管 ENV，两个成员：`master`、`worker` |
-| hostname | `<env>-master`、`<env>-worker`（由环境名和成员名生成） |
+| 环境 | 一个 PolarStar 托管 ENV，一个实例标注 `master=true`，其余实例标注 `worker=true` |
+| hostname | 例如 `k8s-1-control`、`k8s-1-gpu`、`k8s-1-batch` |
 | 网络 | 环境私有 VXLAN，`10.77.0.0/24`、MTU 1450；overlay 静态 IP 从 `.2` 起；管理网卡 DHCP |
 | 镜像 | `ubuntu-24.04`：Ubuntu 24.04 cloud image（`noble-server-cloudimg-amd64.img`，580M，sha256 `8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757`），默认用户 `ubuntu`；位于 node-254 的 `datastore@01` |
 | 模板 | `u24c4g`：4 vCPU / 4096 MiB / 40 GiB / 用户 `ubuntu` / 网络 `virbr0` |
@@ -47,7 +50,7 @@ k8s-env/
 │   ├── host-prep.sh                  # 公共主机准备（swap/模块/sysctl/apt/containerd/kubeadm）
 │   ├── k8s_env.py                    # 标准库 Python 助手（overlay IP、join 发现、containerd 配置等）
 │   ├── lib.sh                        # 公共函数（角色、超时、结果标记、诊断）
-│   ├── postcreate.sh                 # 引导入口：按 hostname 分 master/worker
+│   ├── postcreate.sh                 # 引导入口：读取 /etc/polar 中的角色和节点数
 │   ├── kubeadm-init.yaml.tmpl        # master 的 kubeadm v1beta4 配置模板
 │   ├── kubeadm-join.yaml.tmpl        # worker 的 kubeadm v1beta4 配置模板
 │   └── flannel.yaml                  # vendored Flannel v0.29.0 清单（本地改动见文件头）
@@ -93,12 +96,39 @@ k8s-env/
   `FLANNEL_IMAGE_REPO=m.daocloud.io/ghcr.io/flannel-io`；CoreDNS 的
   `registry.k8s.io/coredns:v1.15.0` 在 m.daocloud.io 返回 403，因此单独使用
   `DNS_IMAGE_REPO=registry.aliyuncs.com/google_containers`。
-- 成员名显式用 `master` / `worker`；Dashboard 创建多成员时会把第一个成员命名为环境名，hostname 就没有 `-master` 后缀。
+- 在 Dashboard 中为第一个实例填写标签 `master=true`，其余实例填写 `worker=true`。实例名称自定，主机名仍须符合 Kubernetes 节点命名规则。
+- 跨宿主机复跑时，先确认两个宿主机都有所需镜像、模板和部署密钥，再将 `env.json` 副本中两个 `members[].node` 分别设置为目标节点，删除 `networks[0].vni` 让管理面分配或选择空闲 VNI。保留 `10.77.0.0/24` 和 MTU 1450，两个实例共用 `bash k8s/postcreate.sh`。
 - CLI `--vxlan` 生成的私有网段固定叫 `lab`；`env.json` 示例用 `k8s-net`。网段名只是描述。
 - 外部 `kubectl` 不是 MVP 目标；需要时用 SSH 隧道或后续端口映射（见设计稿 §6.2）。
 - 平台 `state=ready` 只表示 VM 已启动，不代表 kubeadm 集群就绪；以逐成员 bootstrap 和结果行为准。
 - `K8S_VERSION=v1.38.0` 对应 apt 包版本 `1.38.0-1.1`（`K8S_PKG_SUFFIX`）；换版本时同步改
   `KUBE_APT` 与 `K8S_PKG_SUFFIX`（或设 `K8S_VERSION=auto` 用仓库最新版）。
+
+## 通过实例标签分配角色
+
+在 Create Env 中创建下列三个实例，接入同一个私有 VXLAN。每个实例的标签单独填写，每行一个 `key=value`。
+
+| 实例名示例 | 标签 | 引导动作 |
+| --- | --- | --- |
+| `control` | `master=true` | 初始化控制面并等待所有节点就绪 |
+| `gpu` | `worker=true` | 加入集群 |
+| `batch` | `worker=true` | 加入集群 |
+
+所有实例共用一条 **Post-create commands**。基础集群用 `bash k8s/postcreate.sh` 和 `10.77.0.0/24`，
+OVN 用 `bash k8s-ovn/postcreate.sh` 和 `10.78.0.0/24`。
+
+PolarStar 在引导前将标签写入 `/etc/polar`。例如环境 `k8s-1` 中的 `gpu` 会收到以下内容。
+
+```text
+lightstar.io/cluster-environment=k8s-1
+nodes=3
+worker=true
+```
+
+`nodes` 包含 master，由平台自动计算，支持 2–16 个实例。所有节点必须升级到支持实例标签的版本。
+每台虚机必须且只能启用一个角色，整个集群只设一个 master。脚本只读取文件中的数据，
+不会执行其内容，也不会根据主机名推断角色。文件缺失、角色冲突或节点数量无效时会在安装前退出。
+旧环境需要补齐标签和文件后重新引导。此版本已做三实例离线模拟，尚未实机验证。
 
 ## k8s-ovn（k8s + OVS + OVN，已在 254 实跑）
 

@@ -24,26 +24,47 @@ die() {
   exit 1
 }
 
-# 输出 master / worker；hostname 不符合 <env>-<member> 约定时返回 1。
-detect_role() {
-  local host
-  host=$(hostname)
-  case "$host" in
-    *-"$MASTER_MEMBER") printf 'master\n' ;;
-    *-"$WORKER_MEMBER") printf 'worker\n' ;;
-    *) return 1 ;;
-  esac
-}
-
-# 从 hostname 去掉 -<member> 后缀得到环境名。
-environment_name() {
-  local host
-  host=$(hostname)
-  case "$host" in
-    *-"$MASTER_MEMBER") printf '%s\n' "${host%-"$MASTER_MEMBER"}" ;;
-    *-"$WORKER_MEMBER") printf '%s\n' "${host%-"$WORKER_MEMBER"}" ;;
-    *) return 1 ;;
-  esac
+# Labels are data, never shell code. Only the node registration name uses hostname.
+identify_member() {
+  local host=$1 file=${POLAR_FILE:-/etc/polar} line key value master="" worker=""
+  [[ $host =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#host} -le 63 ]] \
+    || die "hostname '$host' must be a DNS-1123 label of at most 63 characters"
+  [[ -f $file && -r $file ]] || die "missing $file; create this instance with PolarStar labels"
+  EXPECTED_NODES=""
+  ENV_NAME=""
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -n $line ]] || continue
+    [[ $line == *=* ]] || die "invalid label line in $file"
+    key=${line%%=*}
+    value=${line#*=}
+    case "$key" in
+      master|worker)
+        [[ $value == true || $value == false ]] || die "$key in $file must be true or false"
+        if [[ $key == master ]]; then
+          [[ -z $master ]] || die "duplicate master label in $file"
+          master=$value
+        else
+          [[ -z $worker ]] || die "duplicate worker label in $file"
+          worker=$value
+        fi ;;
+      nodes)
+        [[ -z $EXPECTED_NODES && $value =~ ^([2-9]|1[0-6])$ ]] || die "expected one nodes label in $file (2-16 including master)"
+        EXPECTED_NODES=$value ;;
+      lightstar.io/cluster-environment)
+        [[ -z $ENV_NAME && $value =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ ]] || die "invalid environment label in $file"
+        ENV_NAME=$value ;;
+    esac
+  done <"$file"
+  [[ -n $EXPECTED_NODES ]] || die "missing nodes label in $file"
+  # A manually supplied label file can use the same private-network rendezvous path on all members.
+  ENV_NAME=${ENV_NAME:-polar}
+  if [[ $master == true && $worker != true ]]; then
+    ROLE=master
+  elif [[ $worker == true && $master != true ]]; then
+    ROLE=worker
+  else
+    die "set exactly one of master=true or worker=true in $file"
+  fi
 }
 
 # bounded <seconds> <command...>：给单个长命令加硬超时。
@@ -102,6 +123,46 @@ as_root() {
   else
     sudo -n "$@"
   fi
+}
+
+# kubeadm 成功且 stdout 为空表示没有 token。命令失败或响应无法解析时中止。
+bootstrap_token_ids() {
+  local attempt json
+  for attempt in 1 2 3; do
+    if json=$(as_root timeout -k 5 30 kubeadm token list -o json --kubeconfig /etc/kubernetes/admin.conf 2>>"$RUN_LOG"); then
+      printf '%s' "$json" | python3 "$PY" token-ids 2>>"$RUN_LOG" || return 1
+      return 0
+    fi
+    sleep 2
+  done
+  log "ERROR: kubeadm token list failed"
+  return 1
+}
+
+# 仅在本次 init 创建的新控制面清理默认 token，发布加入信息前再次确认。
+delete_all_bootstrap_tokens() {
+  local ids id count=0 rc=0
+  ids=$(bootstrap_token_ids) || return 1
+  if [[ -z $ids ]]; then
+    log "bootstrap tokens: none to remove"
+    return 0
+  fi
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    if as_root timeout -k 5 30 kubeadm token delete "$id" --kubeconfig /etc/kubernetes/admin.conf >>"$RUN_LOG" 2>&1; then
+      count=$((count + 1))
+    else
+      rc=1
+    fi
+  done <<<"$ids"
+  log "bootstrap tokens removed: $count"
+  (( rc == 0 )) || return 1
+  ids=$(bootstrap_token_ids) || return 1
+  if [[ -n $ids ]]; then
+    log "ERROR: bootstrap tokens still present after cleanup"
+    return 1
+  fi
+  return 0
 }
 
 # 按全局预算截断单步超时：step_timeout <want> <deadline_seconds>，输出 >= 0 的整数秒。
@@ -344,7 +405,10 @@ collect_success_summary() {
     printf '\n--- kubelet flags ---\n'
     as_root timeout -k 5 10 cat /var/lib/kubelet/kubeadm-flags.env
     printf '\n--- flannel subnet.env ---\n'
-    as_root timeout -k 5 10 cat /run/flannel/subnet.env
+    # worker 注册时 Flannel 可能仍在拉镜像。显式处理缺失以免触发 ERR trap。
+    if ! as_root timeout -k 5 10 cat /run/flannel/subnet.env 2>/dev/null; then
+      printf '%s\n' 'Flannel subnet.env not available at summary time'
+    fi
     printf '\n--- ip addr ---\n'
     ip -4 -o addr show
   } >"$out" 2>&1

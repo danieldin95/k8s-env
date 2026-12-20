@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# k8s-env bootstrap 入口：两成员共用同一脚本，按 hostname 分 master / worker。
+# k8s-env bootstrap 入口：所有成员共用同一脚本，按 /etc/polar 中的标签选择 master / worker。
 #
 # 调用方式：project.postCreate = "bash k8s/postcreate.sh"
 # 平台（cloud-init）在克隆后的仓库目录以模板登录用户（ubuntu，sudo NOPASSWD）执行：
 #   su - ubuntu -c 'set -e; cd <repo>; bash k8s/postcreate.sh'
-# 退出 0 = 集群就绪（master 在两个节点 Ready 后才返回）并输出唯一一行 automation_RESULT rc=0；
+# master 在所有预期节点 Ready 后才返回；各成员成功时输出唯一一行 automation_RESULT rc=0；
 # 退出非 0 = bootstrap failed，诊断落在 ~/k8s-env-logs/（root-only 的 kubeadm 日志另有脱敏副本）。
 #
 # 流程（docs/k8s-env.md §5）：
 #   公共主机准备 → 等 overlay IP →
 #     master: kubeadm init → 登录用户 kubeconfig → 清理 init 默认 token → Flannel →
 #             token create + CA hash → overlay HTTP rendezvous(<env>/join.json) →
-#             等两节点 Ready → 停服务/删 token → 结果
+#             等预期节点 Ready → 停服务/删 token → 结果
 #     worker: 等/扫描 join.json → 渲染 kubeadm-join.yaml(0600) → kubeadm join →
 #             检查 kubelet/证书/node-ip → 失败 reset 后重试一次 → 结果
 #
@@ -106,7 +106,7 @@ validate_config() {
   [[ -f $REPO/$FLANNEL_MANIFEST ]] || die "flannel manifest not found: ${FLANNEL_MANIFEST:-<empty>} (repo $REPO)"
 
   for name in KUBE_APT IMAGE_REPO POD_CIDR SERVICE_CIDR OVERLAY_SUBNET OVERLAY_MTU \
-    MASTER_MEMBER WORKER_MEMBER JOIN_PORT JOIN_TOKEN_TTL WAIT_READY_SECONDS WAIT_JOIN_SECONDS \
+    JOIN_PORT JOIN_TOKEN_TTL WAIT_READY_SECONDS WAIT_JOIN_SECONDS \
     WAIT_NETWORK_SECONDS EXPECTED_NODES KUBELET_CHECK_SECONDS GLOBAL_BUDGET_SECONDS \
     JOIN_POLL_SECONDS READY_POLL_SECONDS SCAN_ENABLED SCAN_AFTER_SECONDS SCAN_INTERVAL_SECONDS \
     SCAN_CONNECT_TIMEOUT SCAN_CONCURRENCY SCAN_MAX_HOSTS TIMEOUT_APT_UPDATE TIMEOUT_APT_INSTALL \
@@ -128,10 +128,6 @@ validate_config() {
     [[ $KUBE_APT_KEY =~ ^(https?://|file://|/)[^[:space:]]+$ ]] || die "config.env: KUBE_APT_KEY must be an http(s) URL, file:// URL or absolute path"
   fi
 
-  [[ $MASTER_MEMBER =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "config.env: MASTER_MEMBER must be a DNS-1123 label (got '$MASTER_MEMBER')"
-  [[ $WORKER_MEMBER =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "config.env: WORKER_MEMBER must be a DNS-1123 label (got '$WORKER_MEMBER')"
-  [[ $MASTER_MEMBER != "$WORKER_MEMBER" ]] || die "config.env: MASTER_MEMBER and WORKER_MEMBER must differ"
-
   if [[ -n ${K8S_VERSION:-} && $K8S_VERSION != auto ]]; then
     [[ $K8S_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] || die "config.env: K8S_VERSION must look like v1.38.0 (or be empty/auto)"
     [[ -n ${K8S_PKG_SUFFIX:-} ]] || die "config.env: K8S_PKG_SUFFIX is required when K8S_VERSION is pinned"
@@ -147,7 +143,6 @@ validate_config() {
   require_config_int JOIN_PORT 1 65535
   [[ $JOIN_PORT != 6443 ]] || die "config.env: JOIN_PORT must not be 6443 (kube-apiserver)"
   require_config_int OVERLAY_MTU 576 65535
-  require_config_int EXPECTED_NODES 2 16
   require_config_int GLOBAL_BUDGET_SECONDS 300 86400
   require_config_int WAIT_READY_SECONDS 10 86400
   require_config_int WAIT_JOIN_SECONDS 10 86400
@@ -188,14 +183,6 @@ validate_config() {
   python3 "$PY" validate-cidrs --overlay "$OVERLAY_SUBNET" --pod "$POD_CIDR" --service "$SERVICE_CIDR" \
     >/dev/null 2>>"$RUN_LOG" \
     || die "invalid or overlapping CIDRs: OVERLAY_SUBNET=$OVERLAY_SUBNET POD_CIDR=$POD_CIDR SERVICE_CIDR=$SERVICE_CIDR"
-}
-
-validate_role_hostname() {
-  local host=$1 env=$2
-  [[ $host =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "hostname '$host' must be a lowercase DNS-1123 label"
-  (( ${#host} <= 63 )) || die "hostname '$host' is longer than 63 characters"
-  [[ $env =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "environment name '$env' derived from hostname is not a DNS-1123 label"
-  return 0
 }
 
 check_runtime_prereqs() {
@@ -283,40 +270,6 @@ install_user_kubeconfig() {
   as_root timeout -k 5 20 install -m 600 -o "$user" -g "$group" /etc/kubernetes/admin.conf "$HOME/.kube/config" \
     || die "cannot install kubeconfig to $HOME/.kube/config"
   log "kubeconfig: $HOME/.kube/config"
-}
-
-# 删除当前所有 bootstrap token；只输出数量，不输出/记录完整 token。
-delete_all_bootstrap_tokens() {
-  local attempt=0 json="" ids="" id count=0 rc=0
-  for attempt in 1 2 3; do
-    if json=$(as_root timeout -k 5 30 kubeadm token list -o json --kubeconfig /etc/kubernetes/admin.conf 2>>"$RUN_LOG"); then
-      break
-    fi
-    json=""
-    sleep 2
-  done
-  if [[ -z $json ]]; then
-    log "ERROR: kubeadm token list failed"
-    return 1
-  fi
-  if ! ids=$(printf '%s' "$json" | python3 "$PY" token-ids 2>>"$RUN_LOG"); then
-    log "ERROR: cannot parse kubeadm token list output"
-    return 1
-  fi
-  if [[ -z $ids ]]; then
-    log "bootstrap tokens: none to remove"
-    return 0
-  fi
-  while IFS= read -r id; do
-    [[ -n $id ]] || continue
-    if as_root timeout -k 5 30 kubeadm token delete "$id" --kubeconfig /etc/kubernetes/admin.conf >>"$RUN_LOG" 2>&1; then
-      count=$((count + 1))
-    else
-      rc=1
-    fi
-  done <<<"$ids"
-  log "bootstrap tokens removed: $count"
-  return "$rc"
 }
 
 # 创建短 TTL join token；值只存内存/0600 join.json，不打印。
@@ -455,8 +408,7 @@ remove_rendezvous_files() {
   return 0
 }
 
-# 轮询 kubectl get nodes，直到 master/worker 两个预期节点都存在且 Ready，
-# 且 Ready 节点数 >= EXPECTED_NODES；deadline = token 创建时间 + WAIT_READY_SECONDS，并受全局预算截断。
+# 等待本环境的 master 和所有 worker 就绪。超时受 token 创建时间和全局预算限制。
 wait_nodes_ready() {
   local deadline tmp out rc now next_report last left
   deadline=$((TOKEN_CREATED_AT + WAIT_READY_SECONDS))
@@ -469,7 +421,8 @@ wait_nodes_ready() {
     rc=1
     if timeout --foreground -k 10 20 kubectl --kubeconfig "$HOME/.kube/config" --request-timeout=10s get nodes -o json \
       >"$tmp" 2>"$WORK_DIR/kubectl.err"; then
-      if out=$(python3 "$PY" nodes-ready --file "$tmp" --expected "$HOST_NAME,$ENV_NAME-$WORKER_MEMBER" --min "$EXPECTED_NODES" 2>>"$RUN_LOG"); then
+      if out=$(python3 "$PY" nodes-ready --file "$tmp" --expected "$HOST_NAME" \
+          --min "$EXPECTED_NODES" 2>>"$RUN_LOG"); then
         rc=0
       fi
       if [[ -n $out ]]; then
@@ -922,7 +875,7 @@ cleanup_all() {
 
 on_err() {
   local rc=${1:-1} line=${2:-?} cmd=${3:-?}
-  # 命令替换/子 shell 里的失败（如 detect_role 返回 1、overlay-ip 尚无地址、join 探测失败）
+  # 命令替换/子 shell 里的失败（如 overlay-ip 尚无地址、join 探测失败）
   # 是调用方用 || / if 显式处理的正常路径，不当作意外错误刷日志。
   if (( BASH_SUBSHELL > 0 )); then
     return 0
@@ -944,14 +897,12 @@ on_exit() {
 }
 
 main() {
-  validate_config
   HOST_NAME=$(hostname) || die "hostname command failed"
-  ROLE=$(detect_role) || die "hostname '$HOST_NAME' must end with -${MASTER_MEMBER} or -${WORKER_MEMBER}; check member names"
-  ENV_NAME=$(environment_name) || die "cannot derive environment name from hostname '$HOST_NAME'"
-  validate_role_hostname "$HOST_NAME" "$ENV_NAME"
+  identify_member "$HOST_NAME"
+  validate_config
   START_SECONDS=$SECONDS
   DEADLINE_GLOBAL=$((START_SECONDS + GLOBAL_BUDGET_SECONDS))
-  log "start: role=$ROLE environment=$ENV_NAME host=$HOST_NAME repo=$REPO"
+  log "start: role=$ROLE environment=$ENV_NAME host=$HOST_NAME expected_nodes=$EXPECTED_NODES repo=$REPO"
 
   check_runtime_prereqs
   prepare_host

@@ -446,11 +446,11 @@ def cmd_nodes_ready(args):
     for name in status:
         if name not in expected:
             parts.append("%s=%s" % (name, describe(name)))
-    print("ready=%d total=%d %s" % (ready_count, len(status), " ".join(parts)))
+    print("ready=%d total=%d expected=%d %s" % (ready_count, len(status), args.min, " ".join(parts)))
 
     if any(status.get(name) is not True for name in expected):
         return 1
-    if ready_count < args.min:
+    if ready_count < args.min or ready_count != len(status):
         return 1
     return 0
 
@@ -495,18 +495,34 @@ def cmd_nodes_verify(args):
 # kubeadm token list JSON -> token id（只输出前 6 位，避免完整 token 进日志）
 # ---------------------------------------------------------------------------
 
+def _bootstrap_tokens(text):
+    # kubeadm v1.38 每条记录单独输出一个 JSON 对象，无记录时 stdout 为空。
+    # 同时接受旧的数组和带 items 的列表，未知形状不能当成空列表。
+    decoder = json.JSONDecoder()
+    items = []
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+            continue
+        data, pos = decoder.raw_decode(text, pos)
+        if isinstance(data, list):
+            items.extend(data)
+        elif isinstance(data, dict) and "token" in data:
+            items.append(data)
+        elif isinstance(data, dict) and isinstance(data.get("items"), list):
+            items.extend(data["items"])
+        else:
+            raise ValueError("unexpected bootstrap token response")
+    return items
+
+
 def cmd_token_ids(args):
     try:
-        data = json.load(sys.stdin)
-    except (ValueError, json.JSONDecodeError) as exc:
+        items = _bootstrap_tokens(sys.stdin.read())
+    except ValueError:
         print("cannot parse kubeadm token list JSON", file=sys.stderr)
         return 1
-    if isinstance(data, dict):
-        items = data.get("items") or []
-    elif isinstance(data, list):
-        items = data
-    else:
-        items = []
     ids = []
     for item in items:
         token = item.get("token") if isinstance(item, dict) else None

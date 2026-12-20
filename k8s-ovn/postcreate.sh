@@ -3,9 +3,9 @@
 #
 #   project.postCreate = "bash k8s-ovn/postcreate.sh"
 #
-# 两个成员都执行：
+# 所有成员都执行：
 #   1. VM 内 apt 安装 openvswitch-switch，启动 OVS，建 br-int（OVS 在 VM 内，不在 Pod 内）
-#   2. 调用现有 k8s/postcreate.sh 建 1 master + 1 worker 的 k8s（Flannel CNI）
+#   2. 调用现有 k8s/postcreate.sh 建 1 master + 多个 worker 的 k8s（Flannel CNI）
 #   3. master 把 OpenStack-Helm ovn chart 的渲染清单 kubectl apply 到 k8s，
 #      OVN 的 NB/SB/northd/ovn-controller 全部以 Pod 运行；等待 Ready 且 chassis 注册完成
 #   4. 每个成员只输出一次 automation_RESULT rc=0
@@ -34,7 +34,7 @@ if [[ -z ${HOME:-} || $HOME != /* || $HOME == / ]]; then
   exit 1
 fi
 
-# 先读基础 k8s 配置（成员名、超时等），再用本 profile 覆盖 OVERLAY_SUBNET 等参数。
+# 先读基础 k8s 配置（超时等），再用本 profile 覆盖 OVERLAY_SUBNET 等参数。
 # shellcheck source=../k8s/config.env
 source "$BASE/config.env"
 # shellcheck source=config.env
@@ -75,15 +75,13 @@ validate_ovn_config() {
   need_cmd python3
   need_cmd timeout
   for name in OVN_NAMESPACE OVN_BRIDGE OVN_EXTERNAL_BRIDGE OVN_MANIFESTS OVN_CONTROLLER_DAEMONSET \
-    OVN_EXPECTED_CHASSIS OVN_ROLLOUT_TIMEOUT_SECONDS OVN_CHASSIS_WAIT_SECONDS \
+    OVN_ROLLOUT_TIMEOUT_SECONDS OVN_CHASSIS_WAIT_SECONDS \
     OVS_APT_PACKAGE OVERLAY_SUBNET OVERLAY_MTU; do
     value=${!name:-}
     [[ -n $value ]] || die "config.env: $name must not be empty"
   done
   [[ $OVN_NAMESPACE =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "config.env: invalid OVN_NAMESPACE='$OVN_NAMESPACE'"
   [[ $OVN_CONTROLLER_DAEMONSET =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die "config.env: invalid OVN_CONTROLLER_DAEMONSET"
-  [[ $OVN_EXPECTED_CHASSIS =~ ^[0-9]+$ ]] && (( OVN_EXPECTED_CHASSIS >= 1 )) \
-    || die "config.env: OVN_EXPECTED_CHASSIS must be a positive integer"
   [[ $OVN_ROLLOUT_TIMEOUT_SECONDS =~ ^[0-9]+$ ]] && (( OVN_ROLLOUT_TIMEOUT_SECONDS >= 60 )) \
     || die "config.env: OVN_ROLLOUT_TIMEOUT_SECONDS must be >= 60"
   [[ $OVN_CHASSIS_WAIT_SECONDS =~ ^[0-9]+$ ]] && (( OVN_CHASSIS_WAIT_SECONDS >= 30 )) \
@@ -255,13 +253,13 @@ wait_ovn_chassis() {
       out=$(ovn_sb_show "$pod")
     fi
     count=$(printf '%s\n' "$out" | grep -c '^Chassis ' || true)
-    if (( count >= OVN_EXPECTED_CHASSIS )); then
-      log "OVN chassis registered: $count/$OVN_EXPECTED_CHASSIS"
+    if (( count >= EXPECTED_NODES )); then
+      log "OVN chassis registered: $count/$EXPECTED_NODES"
       printf '%s\n' "$out" >"$DIAG_DIR/ovn-sbctl-show.txt" 2>/dev/null || true
       return 0
     fi
     if (( attempt % 6 == 1 )); then
-      log "waiting for OVN chassis: $count/$OVN_EXPECTED_CHASSIS (attempt $attempt)"
+      log "waiting for OVN chassis: $count/$EXPECTED_NODES (attempt $attempt)"
     fi
     sleep 5
   done
@@ -290,14 +288,14 @@ deploy_ovn() {
   fi
   if ! wait_ovn_chassis; then
     dump_ovn_status
-    die "OVN chassis did not register ($OVN_EXPECTED_CHASSIS expected); see $DIAG_DIR/ovn-diagnostics.txt"
+    die "OVN chassis did not register ($EXPECTED_NODES expected); see $DIAG_DIR/ovn-diagnostics.txt"
   fi
   kube -n "$OVN_NAMESPACE" get pods -o wide >>"$RUN_LOG" 2>&1 || true
   log "OVN deployed: namespace=$OVN_NAMESPACE (NB/SB/northd/ovn-controller)"
 }
 
 main() {
-  local host role env_name
+  local host ROLE ENV_NAME
   validate_ovn_config
   mkdir -p -- "$DIAG_DIR" || { printf '== k8s-ovn: ERROR: cannot create %s\n' "$DIAG_DIR" >&2; exit 1; }
   chmod 700 "$DIAG_DIR" 2>/dev/null || true
@@ -305,21 +303,20 @@ main() {
   : >"$OVS_APT_LOG" 2>/dev/null || true
 
   host=$(hostname) || die "hostname command failed"
-  role=$(detect_role) || die "hostname '$host' must end with -${MASTER_MEMBER} or -${WORKER_MEMBER}"
-  env_name=$(environment_name) || die "cannot derive environment name from hostname '$host'"
-  log "start: profile=k8s-ovn role=$role environment=$env_name host=$host"
+  identify_member "$host"
+  log "start: profile=k8s-ovn role=$ROLE environment=$ENV_NAME host=$host expected_nodes=$EXPECTED_NODES"
 
   configure_apt_mirror
   install_ovs
   run_base_k8s
 
-  if [[ $role == master ]]; then
+  if [[ $ROLE == master ]]; then
     deploy_ovn
   else
     log "worker: OVS installed and joined k8s; OVN controller on this node is managed by the master step"
   fi
 
-  log "done: role=$role host=$host"
+  log "done: role=$ROLE host=$host"
   result_ok
 }
 
