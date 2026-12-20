@@ -1,6 +1,6 @@
 # k8s-ovn profile（k8s + OVS + OVN）
 
-在 k8s-env 的单 master、多 worker 集群上增加一套独立的 OVS/OVN：
+在 polar-env 的单 master、多 worker 集群上增加一套独立的 OVS/OVN：
 
 - **OVS 安装在 VM 内**：每个成员的 VM 用 apt 安装 `openvswitch-switch`，启动 `ovsdb-server` / `ovs-vswitchd`，并建 `br-int` 与空的 `br-ex`。OVS 不在 Pod 内。
 - **OVN 部署在 k8s 上**：`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都作为 Kubernetes 工作负载运行。
@@ -66,16 +66,18 @@
 
 ## 使用
 
+创建前先按 [Create Env 填写步骤](../README.md#create-env-填写步骤) 准备系统镜像、模板、实例标签、私有网络和仓库密钥。
+
 默认样例是两个实例。扩展到三个实例时，在 Create Env 给一台填写 `master=true`，另两台分别填写
 `worker=true`。三个实例接入 `10.78.0.0/24`，共用 `bash k8s-ovn/postcreate.sh`。
 脚本从 `/etc/polar` 读取角色和平台自动写入的 `nodes=3`，等待三个 Ready 节点和三台 Chassis。
 实例名不影响角色。多 worker 场景目前仅做了离线验证。
 
-1. 用 `env.ovn.json` 创建（`name=k8s-ovn-dev`；不要与已有环境重名，VNI 10002 未被占用）：
+1. 用 [env.ovn.json](../env.ovn.json) 创建。环境名 `k8s-ovn-dev` 须唯一，示例 VNI 10002 如已被占用请换用空闲值。
 
    ```bash
-   POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
-     python3 ../docs/automation/polarstar-env/scripts/run_env.py run env.ovn.json --timeout 3600
+   # 在 polar-env 根目录执行，假设 lightstar 与本仓库同级，已配置管理面地址和令牌环境变量。
+   python3 ../lightstar/docs/automation/polarstar-env/scripts/run_env.py run env.ovn.json --timeout 10800
    ```
 
 2. 查看成员日志：`GET /api/v1/cluster/environments/k8s-ovn-dev/log?member=master` / `?member=worker`；master 应在 OVN 就绪后才输出结果行。

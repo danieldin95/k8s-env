@@ -1,173 +1,207 @@
-# k8s-env
+# polar-env
 
-用 PolarStar 托管多成员 ENV 启动 **1 个 master 和 1–15 个 worker** 的 Kubernetes 集群。
+`polar-env`（原 `k8s-env`）用 PolarStar **Create Env** 创建多台虚拟机，在每台 VM 克隆本仓库，
+再运行同一条 `postCreate` 命令。每套集群单独创建一个 ENV。
 
-> **状态：已在两台宿主机上完成跨节点实测（2026-12-20）。**
-> `node-254` 上的 master 与 `node-250` 上的 worker 均 Ready，跨宿主机 Pod 互通、DNS 和 Service 访问通过。实测版本与引导脚本修复范围见 [PROJECT.md](PROJECT.md)。
->
-> 2026-12-19 的同宿主机验证使用 254 PolarStar。
-> `k8s-dev` ENV 的两个成员 bootstrap 均以 `automation_RESULT rc=0` 结束，两节点 Ready，
-> Flannel / CoreDNS 正常，跨节点 pod 互 ping（1372 字节）与集群 DNS 验证通过。
-> 实测记录、耗时和踩坑见 [PROJECT.md](PROJECT.md)。
->
-> 设计稿在 lightstar 仓库：[docs/k8s-env.md](../docs/k8s-env.md)（独立 clone 本仓库时该相对链接不可用）。
->
-> **k8s-ovn profile 已在 254 实跑通过（2026-12-19 晚）**：OVS 安装在 VM 内，OVN 通过 OpenStack-Helm `ovn` chart 的渲染清单部署到 k8s 上，**OVN 不作为 k8s CNI**（Flannel 继续负责 Pod/Service 网络）。`k8s-ovn-dev` 两成员 bootstrap 成功，OVN Pods Ready，两台 Chassis 注册。见 [k8s-ovn/README.md](k8s-ovn/README.md)。
+| 环境 | 部署内容 | 入口和状态 |
+| --- | --- | --- |
+| [k8s](k8s/) | 1 个 master、1–15 个 worker。kubeadm 初始化 Kubernetes，containerd 运行容器，Flannel 提供 Pod 网络 | [env.json](env.json) · 双节点同宿主机和跨宿主机均有实测记录 |
+| [k8s-ovn](k8s-ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
+| postgresql | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，计划一主两备、自动切换，无需安装 Kubernetes | **设计阶段**，暂未提供可执行脚本或 JSON 样例 |
 
-| profile | ENV 样例 | postCreate | 状态 |
+## Create Env 前要准备什么
+
+在每台目标宿主机上确认以下资源可用。表中的资源名来自 `node-254` 样例，换节点时按实际目录选择。
+
+| 资源 | 样例 | 准备要求 |
+| --- | --- | --- |
+| 宿主机 Node | `node-254` | 节点在线，支持实例标签下发。跨宿主机时逐台确认资源和网络 |
+| 系统镜像 Image | `ubuntu-24.04` | Ubuntu 24.04 amd64 cloud image，文件 `noble-server-cloudimg-amd64.img`，支持 cloud-init |
+| 模板 Template | `u24c4g` | 引用上面的镜像，每台 4 vCPU、4096 MiB 内存、40 GiB 磁盘，管理网络 `virbr0` |
+| 登录用户 | `ubuntu` | 可执行 `sudo -n`，基础引导需要 Python 3 和 `timeout` |
+| 仓库部署密钥 Deploy key | `go` | 选择有权读取本项目的 `ssh_deploy_key`，确认新仓库地址能通过平台预检 |
+| 登录公钥 SSH public keys | 操作者的 SSH 公钥 | 需要登录 VM 时填写，每行一把公钥。与克隆 Git 仓库使用的部署密钥分开配置 |
+| 出网与 DNS | 管理网卡 DHCP | VM 能解析并访问 Git、Ubuntu apt 和所选环境的软件包源、容器镜像仓库 |
+
+**Template or image** 下拉框选 `u24c4g` 即可，模板已引用系统镜像。若直接选 Image，
+需另行核对资源、默认用户、管理网络和免密 sudo。表中的 Image 指 VM 系统镜像，容器镜像由引导脚本拉取。
+
+## Create Env 填写步骤
+
+### 1. 环境与实例
+
+按目标环境填写一列。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
+短期测试可填 `1`。两个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
+到期会回收整个 ENV，需要保留的数据请提前备份到环境外。
+
+| 表单项 | k8s | k8s-ovn | postgresql（规划） |
 | --- | --- | --- | --- |
-| k8s | `env.json`（`k8s-dev`，`10.77.0.0/24`，VNI 10001） | `bash k8s/postcreate.sh` | 已在 254 实测通过 |
-| k8s-ovn | `env.ovn.json`（`k8s-ovn-dev`，`10.78.0.0/24`，VNI 10002） | `bash k8s-ovn/postcreate.sh` | 已在 254 实测通过 |
+| 环境名 | `k8s-dev` | `k8s-ovn-dev` | `postgresql-dev` |
+| 首个实例名 | `master` | `master` | `pg1` |
+| 追加实例 | `worker` | `worker` | `pg2`、`pg3` |
+| 每台的 Node / Template | `node-254` / `u24c4g` | `node-254` / `u24c4g` | `node-254` / `u24c4g` |
+| Clone mode | `linked` | `linked` | `linked` |
 
-## 目标形态
+同宿主机适合功能测试。要测试 PostgreSQL 在任意一台宿主机故障后仍能保持多数派，应把三台 VM 分别放到三台独立宿主机。
 
-| 项 | 值 |
+### 2. 每台实例的 Labels
+
+按所选环境添加以下实例。每一行的标签只填在该实例的 **Labels** 框中。
+每个实例可填写多个标签，用中英文逗号或换行分隔，例如 `worker=true, zone=east`。
+最后一列供核对，IP 由平台分配。
+
+| 环境 | 顺序 | 实例名 | Labels | 预期私网 IP |
+| --- | --- | --- | --- | --- |
+| k8s | 1 | `master` | `master=true` | `10.77.0.2` |
+| k8s | 2 | `worker` | `worker=true` | `10.77.0.3` |
+| k8s-ovn | 1 | `master` | `master=true` | `10.78.0.2` |
+| k8s-ovn | 2 | `worker` | `worker=true` | `10.78.0.3` |
+| PostgreSQL（规划） | 1 | `pg1` | `postgresql=true, index=1` | `10.79.0.2` |
+| PostgreSQL（规划） | 2 | `pg2` | `postgresql=true, index=2` | `10.79.0.3` |
+| PostgreSQL（规划） | 3 | `pg3` | `postgresql=true, index=3` | `10.79.0.4` |
+
+**两个 Kubernetes 环境**都要有且仅有一个 `master=true`，其余实例各填 `worker=true`。
+实例名可以换，引导脚本要求最终主机名（如 `k8s-dev-worker`）只含小写字母、数字和连字符，
+以字母或数字开头和结尾，最多 63 个字符。建议把 master 排第一，worker 默认先到
+`.2` 获取加入信息。加第三台时可命名为 `worker2`，填 `worker=true`，勾选同一私网，预期地址为 `.4`。
+`k8s-ovn` 的 `openstack-network-node=enabled` 和 `openvswitch=enabled` 由脚本给 Kubernetes
+节点设置，无需在 PolarStar 填写。
+
+**PostgreSQL 的标签约定仍在设计中。** `postgresql=true` 标识数据库节点，
+`index` 是成员编号，按顺序分别填 1、2、3，不能重复。计划用它生成成员名并核对实际 IP。
+Patroni 动态选主，任何一台都可能成为主库。不要给数据库节点设置 `master=true` 或 `worker=true`。
+
+使用 JSON 时，在每个 `members[].labels` 中填写字符串键值，例如 `"labels": {"worker": "true"}`。
+多实例请求不要在顶层设置 `labels`。平台自动添加 `nodes` 和 `lightstar.io/cluster-environment`，无需手填。
+
+### 3. 私有网络 Networks
+
+在 **Create Env** 中新增一条环境私有 VXLAN，勾选本环境的**所有实例**。表单自动使用
+`vxlan-mesh`，私网关闭 DHCP。按下表填写，注意替换表单预填的默认网段。
+
+| 环境 | Name | Prefix | MTU | VNI 示例 |
+| --- | --- | --- | --- | --- |
+| k8s | `k8s-net` | `10.77.0.0/24` | 1450 | 10001 |
+| k8s-ovn | `k8s-ovn-net` | `10.78.0.0/24` | 1450 | 10002 |
+| postgresql（规划） | `postgresql-net` | `10.79.0.0/24` | 1450 | 10003 |
+
+- **VNI** 可留空让平台分配，或在 10000–16383 内指定空闲值。表中数值不保证空闲。
+  `node-254` 曾因共享网络占用 10000 报 `segment_conflict`。遇到冲突先核对各目标宿主机的网络。
+- **网卡与 IP** 由平台配置。管理网卡使用 DHCP，负责默认路由、DNS、出网及 SSH。
+  私网卡按接入该私网的实例顺序从 `.2` 分配静态地址，不设置网关和 DNS。
+  无需填 `members[].ip`，实例名和标签不决定地址。共享网络不适用这条分配规则。
+- **跨宿主机** 时为各实例分别选择 Node，保持同一条私网，确保宿主机间 VXLAN 端点可互通
+  （UDP 4789）。各 ENV 的私网相互隔离。若 Kubernetes 应用要连接单独创建的 PostgreSQL ENV，
+  还需单独规划两者间的路由和访问控制。
+
+#### 各环境如何使用网络
+
+| 流量 | 路径与用途 |
 | --- | --- |
-| 环境 | 一个 PolarStar 托管 ENV，一个实例标注 `master=true`，其余实例标注 `worker=true` |
-| hostname | 例如 `k8s-1-control`、`k8s-1-gpu`、`k8s-1-batch` |
-| 网络 | 环境私有 VXLAN，`10.77.0.0/24`、MTU 1450；overlay 静态 IP 从 `.2` 起；管理网卡 DHCP |
-| 镜像 | `ubuntu-24.04`：Ubuntu 24.04 cloud image（`noble-server-cloudimg-amd64.img`，580M，sha256 `8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757`），默认用户 `ubuntu`；位于 node-254 的 `datastore@01` |
-| 模板 | `u24c4g`：4 vCPU / 4096 MiB / 40 GiB / 用户 `ubuntu` / 网络 `virbr0` |
-| 部署密钥 | 复用 node-254 已有的 `ssh_deploy_key` `go`（对本仓库 preflight 已通过） |
-| Kubernetes | kubeadm v1.38.0（v1beta4 配置）+ containerd 2.2.1 + Flannel v0.29.0 VXLAN |
-| 引导 | 自定义 `postCreate`：`bash k8s/postcreate.sh`；退出码即集群就绪 |
-| 结果 | 成功时每个成员输出唯一一行 `automation_RESULT rc=0` |
-| 回收 | ENV TTL（`env.json` 的 `ttl`）或手动删除整个环境 |
+| Kubernetes 节点 | 使用私网 IP 作为节点 InternalIP 和 API 通信地址。worker 访问 master 的 TCP 18080（临时加入信息）和 TCP 6443（API）。API 默认也监听管理网卡，应限制管理网访问 |
+| Pod 与 Service | 两套 Kubernetes 各自使用 Pod 网段 `10.244.0.0/16`、Service 网段 `10.96.0.0/12`。Flannel VXLAN 走节点私网（UDP 8472），私网 MTU 1450 时 Pod MTU 为 1400。无需在表单中另建这两条网络 |
+| k8s-ovn | OVN 位于 `openstack` 命名空间。当前清单按默认路由选择 Geneve 隧道地址，通常走管理网卡。跨宿主机测试 OVN 数据面前要单独确认这些地址互通 |
+| PostgreSQL（规划） | 私网承载 PostgreSQL 连接和复制（TCP 5432）、Patroni API（TCP 8008）、etcd 客户端和成员通信（TCP 2379、2380）。不配置 Pod、Service 网段或 VIP |
 
-平台边界和完整设计见 [../docs/k8s-env.md](../docs/k8s-env.md)。核心改动（P0 成员拓扑下发）不在本仓库范围内。
+如需修改私网前缀或 MTU，同步检查 [k8s/config.env](k8s/config.env) 或
+[k8s-ovn/config.env](k8s-ovn/config.env) 中的 `OVERLAY_SUBNET`、`OVERLAY_MTU`。
+私网、管理网、Pod 和 Service 网段应彼此错开。修改 MTU 或 Pod 网段时，还要同步
+[Flannel 清单](k8s/flannel.yaml) 的 `Backend.MTU` 或 `Network`。
 
-## 目录
+### 4. 项目、密钥与 Post-create commands
 
-```text
-k8s-env/
-├── README.md
-├── LICENSE
-├── env.json                          # k8s 创建样例（已按 254 填好；TTL 从这里/API 设置）
-├── env.ovn.json                      # k8s-ovn 创建样例（k8s-ovn-dev，10.78.0.0/24，VNI 10002）
-├── PROJECT.md                        # 标识、实测结果、耗时、已知坑
-├── k8s/                              # k8s profile
-│   ├── config.env                    # 默认参数（版本、镜像源、CIDR、超时等）
-│   ├── host-prep.sh                  # 公共主机准备（swap/模块/sysctl/apt/containerd/kubeadm）
-│   ├── k8s_env.py                    # 标准库 Python 助手（overlay IP、join 发现、containerd 配置等）
-│   ├── lib.sh                        # 公共函数（角色、超时、结果标记、诊断）
-│   ├── postcreate.sh                 # 引导入口：读取 /etc/polar 中的角色和节点数
-│   ├── kubeadm-init.yaml.tmpl        # master 的 kubeadm v1beta4 配置模板
-│   ├── kubeadm-join.yaml.tmpl        # worker 的 kubeadm v1beta4 配置模板
-│   └── flannel.yaml                  # vendored Flannel v0.29.0 清单（本地改动见文件头）
-└── k8s-ovn/                          # k8s-ovn profile
-    ├── README.md                     # 调研结论、架构、清单改动、验证方法
-    ├── config.env                    # OVN 参数（namespace、bridge、超时、chassis 期望数）
-    ├── postcreate.sh                 # 先装 VM 内 OVS，再复用 k8s 引导，最后由 master apply OVN
-    └── manifests/
-        ├── ovn.yaml                  # OpenStack-Helm ovn chart 渲染清单（kubectl apply）
-        └── values.yaml               # 渲染时的 helm values 覆盖
+同一 ENV 的所有实例共用下列项目配置。登录公钥和部署密钥按前面的资源表选择。
+
+| 表单项 | 填写内容 |
+| --- | --- |
+| Project URL | `git@github.com:danieldin95/polar-env.git` |
+| Git ref | `main`，或包含对应脚本的分支或标签 |
+| Guest path | 可留空使用默认路径 |
+| Deploy key | 样例为 `go`，JSON 对应 `project.auth.secretRef` |
+| Automation repo URL | 留空，引导脚本已在项目仓库中 |
+| Post-create commands | k8s 填 `bash k8s/postcreate.sh`，k8s-ovn 填 `bash k8s-ovn/postcreate.sh`。PostgreSQL 尚无可用入口 |
+| SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。复用样例前替换其中的示例公钥 |
+
+提交前核对 **环境名唯一、每台实例有标签、私网已勾选全部实例、网段与命令匹配**。
+若要用 JSON 创建，复制对应样例并按上表修改。注意样例在顶层和 `members[]` 都指定了
+`node` 和 `template`，成员自己的值优先。
+
+## 创建后如何判断就绪
+
+以下检查适用于已提供脚本的 `k8s` 和 `k8s-ovn`。
+
+PolarStar 的 `ready` 表示 VM 已启动。逐台查看 bootstrap 日志，确认每台均有
+`stage=post-create state=done`，且仅出现一次 `automation_RESULT rc=0`。
+失败时查看 `/var/log/star-bootstrap.log`、`~/k8s-env-logs/` 和 OVN 环境的 `~/k8s-ovn-logs/`。
+
+在 VM 内检查平台下发的标签、私网地址和默认路由。
+
+```bash
+cat /etc/polar
+ip -4 -o addr show
+ip -4 route show default
 ```
 
-## 快速开始
+例如 `k8s-ovn-dev` 的第二台实例应看到以下内容。
 
-1. 节点侧资源（254 已就绪）：image `ubuntu-24.04`、template `u24c4g`、deploy key `go`、
-   SSH 公钥（取自节点 secret `daniel`）。换环境时按需准备同样的资源。
-2. `env.json` 已填入 254 的实际值；换环境时改 `name`、`node`、`template`、`secretRef`、
-   `sshKeys`。`networks[].vni` 显式写 10001：node-254 的 VNI 10000 已被共享网络 `v1` 占用，
-   自动分配可能触发 `segment_conflict`。
-3. 用 `polarstar-env` 或 SDK 提交（TTL 从 JSON 带入；CLI 当前没有 `--ttl`）：
-
-   ```bash
-   POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
-     python3 ../docs/automation/polarstar-env/scripts/run_env.py run env.json --timeout 3600
-   ```
-
-4. 等待结果：
-
-   ```bash
-   python3 ../docs/automation/polarstar-env/scripts/run_env.py follow k8s-dev
-   # 或逐个成员读日志：GET /api/v1/cluster/environments/k8s-dev/log?member=master
-   ```
-
-5. 使用与回收：从可路由到 master 管理地址的网络 SSH 登录（在 254 上可用
-   `virsh domifaddr k8s-dev-master --source agent` 查地址；平台成员接口
-   `/api/v1/cluster/instances/{uuid}/ssh` 也可读 SSH 信息），在 master 上用
-   `$HOME/.kube/config` 运行 `kubectl`；结束后删除 ENV 或等 TTL 回收。
-
-注意：
-
-- **镜像源是 254 专有的**：guest 直连 `registry.k8s.io` 会跳转到 `us-west2-docker.pkg.dev`
-  并超时，`ghcr.io` 也不可达。`config.env` 已固定 `IMAGE_REPO=m.daocloud.io/registry.k8s.io`、
-  `FLANNEL_IMAGE_REPO=m.daocloud.io/ghcr.io/flannel-io`；CoreDNS 的
-  `registry.k8s.io/coredns:v1.15.0` 在 m.daocloud.io 返回 403，因此单独使用
-  `DNS_IMAGE_REPO=registry.aliyuncs.com/google_containers`。
-- 在 Dashboard 中为第一个实例填写标签 `master=true`，其余实例填写 `worker=true`。实例名称自定，主机名仍须符合 Kubernetes 节点命名规则。
-- 跨宿主机复跑时，先确认两个宿主机都有所需镜像、模板和部署密钥，再将 `env.json` 副本中两个 `members[].node` 分别设置为目标节点，删除 `networks[0].vni` 让管理面分配或选择空闲 VNI。保留 `10.77.0.0/24` 和 MTU 1450，两个实例共用 `bash k8s/postcreate.sh`。
-- CLI `--vxlan` 生成的私有网段固定叫 `lab`；`env.json` 示例用 `k8s-net`。网段名只是描述。
-- 外部 `kubectl` 不是 MVP 目标；需要时用 SSH 隧道或后续端口映射（见设计稿 §6.2）。
-- 平台 `state=ready` 只表示 VM 已启动，不代表 kubeadm 集群就绪；以逐成员 bootstrap 和结果行为准。
-- `K8S_VERSION=v1.38.0` 对应 apt 包版本 `1.38.0-1.1`（`K8S_PKG_SUFFIX`）；换版本时同步改
-  `KUBE_APT` 与 `K8S_PKG_SUFFIX`（或设 `K8S_VERSION=auto` 用仓库最新版）。
-
-## 通过实例标签分配角色
-
-在 Create Env 中创建下列三个实例，接入同一个私有 VXLAN。每个实例的标签单独填写，每行一个 `key=value`。
-
-| 实例名示例 | 标签 | 引导动作 |
-| --- | --- | --- |
-| `control` | `master=true` | 初始化控制面并等待所有节点就绪 |
-| `gpu` | `worker=true` | 加入集群 |
-| `batch` | `worker=true` | 加入集群 |
-
-所有实例共用一条 **Post-create commands**。基础集群用 `bash k8s/postcreate.sh` 和 `10.77.0.0/24`，
-OVN 用 `bash k8s-ovn/postcreate.sh` 和 `10.78.0.0/24`。
-
-PolarStar 在引导前将标签写入 `/etc/polar`。例如环境 `k8s-1` 中的 `gpu` 会收到以下内容。
-
-```text
-lightstar.io/cluster-environment=k8s-1
-nodes=3
+```ini
+lightstar.io/cluster-environment=k8s-ovn-dev
+nodes=2
 worker=true
 ```
 
-`nodes` 包含 master，由平台自动计算，支持 2–16 个实例。所有节点必须升级到支持实例标签的版本。
-每台虚机必须且只能启用一个角色，整个集群只设一个 master。脚本只读取文件中的数据，
-不会执行其内容，也不会根据主机名推断角色。文件缺失、角色冲突或节点数量无效时会在安装前退出。
-旧环境需要补齐标签和文件后重新引导。此版本已做三实例离线模拟，尚未实机验证。
+脚本读取本机标签，`nodes` 包含 master。若文件缺失、两个角色同时启用或实例数超出 2–16，
+脚本会在安装前退出。平台会在引导前生成 `/etc/polar`，该文件可被所有本地用户读取。
+不要在标签、命令或提交到仓库的样例里放密码、私钥或令牌。
 
-## k8s-ovn（k8s + OVS + OVN，已在 254 实跑）
-
-与 k8s profile 的区别：每个成员的 **VM 内**安装 OVS；master 通过 `kubectl apply` 部署 OpenStack-Helm `ovn` chart 的渲染清单（`ovn-ovsdb-nb`、`ovn-ovsdb-sb`、`ovn-northd`、`ovn-controller` 都在 k8s 上）；Flannel 仍是 CNI，OVN 只是独立工作负载。
+在 master 上查看集群。所有实例应为 Ready，InternalIP 应与上表的私网地址一致。
 
 ```bash
-POLARSTAR_URL=https://100.100.5.254:10011 LIGHTSTAR_TOKEN=... \
-  python3 ../docs/automation/polarstar-env/scripts/run_env.py run env.ovn.json --timeout 3600
-# 环境名 k8s-ovn-dev；overlay 10.78.0.0/24；VNI 10002
+kubectl --request-timeout=15s get nodes -o wide
+kubectl --request-timeout=15s -n kube-system get pods -o wide
 ```
 
-- 使用 `env.ovn.json`；环境名、VNI、网段可在同目录样例基础上调整（VNI 10002 当前未占用；10001 是 `k8s-dev`，10000 是 node-254 共享网络 `v1`）。
-- 基础 k8s 脚本只增加了两个向后兼容开关：`OVERLAY_SUBNET`/`OVERLAY_MTU` 可被环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时暂不输出结果行（供本 profile 在 OVN 也成功后统一输出唯一一行）。
-- OVN 镜像取自 OpenStack 社区的 OpenStack-Helm（`quay.nju.edu.cn/airshipit/ovn:ubuntu_noble`，Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9）；不是 Kube-OVN，也不是 CNI。
-- OVN 默认部署在 **`openstack` namespace**（`OVN_NAMESPACE=openstack`，OpenStack-Helm 约定）；验证命令见 profile README。
-- 详细调研、清单来源/改动、验证命令和已知风险见 [k8s-ovn/README.md](k8s-ovn/README.md)。
+`k8s-ovn` 还需确认 `openstack` 中的 OVN Pod 就绪、Chassis 数量等于实例总数。
+详见 [OVN 验证步骤](k8s-ovn/README.md#使用)。测试完成后删除整个 ENV 或等待 TTL 回收。
 
-## 已验证（2026-12-19，254 PolarStar）
+## 使用 JSON 样例创建
 
-- 建机：ENV 创建任务 13 秒；成员 hostname `k8s-dev-master` / `k8s-dev-worker`，overlay IP `10.77.0.2` / `10.77.0.3`。
-- 引导：master bootstrap 约 9 分 25 秒（含 apt、镜像拉取、init、等 Ready）；worker 约 7 分 37 秒；两个成员均 `post-create done` + 唯一 `automation_RESULT rc=0`。
-- 集群：`kubectl get nodes -o wide` 两节点 Ready，INTERNAL-IP 为 overlay，版本 `v1.38.0` / `containerd://2.2.1`；`kube-flannel`、`kube-proxy`、`coredns`、etcd、apiserver、controller-manager、scheduler 全部 Running。
-- 网络：`/run/flannel/subnet.env` 的 `FLANNEL_MTU=1400`；master/worker 各起一个 busybox pod，跨节点互 ping 1372 字节 0% 丢包；`nslookup kubernetes.default.svc.cluster.local` 解析到 `10.96.0.1`。
-- 测试 pod 与测试 namespace 已删除；`u24-probe` 探测环境、首个失败环境均已删除。
+下例假设 `lightstar` 与 `polar-env` 位于同一父目录。将 `POLARSTAR_URL` 设为可信的 HTTPS 管理面根地址
+（不带 `/api/v1`），通过环境变量 `LIGHTSTAR_TOKEN` 注入有创建权限的令牌。
+在仓库根目录按需选择一条 `run` 命令。
+`follow` 只跟踪已创建的环境。命令中的超时控制客户端等待时间，环境寿命由 TTL 决定。
 
-2026-12-19 晚另测 `k8s-ovn` profile（`k8s-ovn-dev`，`10.78.0.0/24`）：master / worker 均 `post-create done` + 唯一 `automation_RESULT rc=0`，OVN 的 NB/SB/northd/2 个 controller 全部 Ready，`ovn-sbctl` 两台 Chassis（master/worker），VM 内 OVS 3.3.9。首次实跑的 apt 镜像、下载速度、OpenFlow 版本和 br-ex 坑及修复见 [k8s-ovn/README.md](k8s-ovn/README.md)。
+```bash
+runner=../lightstar/docs/automation/polarstar-env/scripts/run_env.py
 
-## 待办 / 后续
+# Kubernetes
+python3 "$runner" run env.json --timeout 4200
 
-- [x] Phase 0/1：主机准备、containerd、kubeadm init/join、Flannel、rendezvous、超时/诊断、结果标记。
-- [ ] apiserver 默认仍监听 `0.0.0.0:6443`：在管理网卡限制 6443 或实测后收紧 `bind-address`。
-- [ ] 两节点重启恢复、TTL 到期回收的实测记录。
-- [x] **k8s-ovn profile 实跑**：2026-12-19 在 `k8s-ovn-dev` 通过；OVS/OVN 镜像、NB/SB FQDN、controller 访问 VM 内 OVS、两台 chassis 注册均验证。DB 仍为 emptyDir，长期使用再改持久卷。
-- [ ] k8s-ovn 首次实跑踩坑已修（Ubuntu/K8s apt 镜像、OVN br-int OpenFlow、br-ex、apt 超时），后续重建可再确认一次全自动流程。
-- [ ] 若长期复用：推动设计稿 §8 的 P0 成员拓扑下发，然后脚本改为读取 guest 拓扑文件（不再依赖 hostname/扫描）。
+# Kubernetes + OVS + OVN
+python3 "$runner" run env.ovn.json --timeout 10800
 
-## 相关文档
+# 重新跟踪已有环境，按实际名称替换
+python3 "$runner" follow k8s-dev --timeout 4200
+```
 
-- [在 PolarStar ENV 中构建最小 Kubernetes 环境（设计稿）](../docs/k8s-env.md)
-- [PolarStar ENV 自动化 skill](../docs/automation/polarstar-env/SKILL.md)
-- [自动化 skill（bootstrap / postCreate 契约）](../docs/automation/SKILL.md)
-- [多节点自动化与拓扑环境](../docs/automation-multi-node.md)
+## 实现与实测记录
+
+- [Kubernetes 引导](k8s/postcreate.sh) 使用 kubeadm、containerd 和 Flannel。
+  [公共函数](k8s/lib.sh) 解析标签，[Python 助手](k8s/k8s_env.py) 选择私网 IP 并发现 master。
+  版本、镜像源和等待上限见 [基础配置](k8s/config.env)。
+- [k8s-ovn 引导](k8s-ovn/postcreate.sh) 先在 VM 内安装 OVS，再复用基础引导，由 master 应用
+  [OVN 清单](k8s-ovn/manifests/ovn.yaml)。软件源、桥和等待上限见 [OVN 配置](k8s-ovn/config.env)。
+- 2026-12-19 在 `node-254` 完成双节点 k8s 和 k8s-ovn 测试。2026-12-20 在
+  `node-254` 和 `node-250` 完成双节点 k8s 测试，跨宿主机 Pod、DNS、Service 访问通过。
+  多 worker 仅做过离线模拟。对应代码版本、现场处理、已知限制和复跑条件见 [PROJECT.md](PROJECT.md)。
+- 平台契约见 LightStar 仓库的 `docs/automation/SKILL.md`、`docs/automation/polarstar-env/SKILL.md`
+  和 `docs/k8s-env.md`。
+
+## 待验证事项
+
+- 限制管理网卡对 API 端口 6443 的访问，检查节点重启恢复和 TTL 到期回收。
+- 使用修复后的脚本复跑 k8s-ovn 全自动引导，确认 apt 下载、OpenFlow 协商和 `br-ex`。
+  当前 OVN 数据库使用 `emptyDir`，需要长期保存配置时应另配持久卷。
+- 待平台下发完整成员拓扑后，用明确的成员地址替代 worker 查找 master 时的网段扫描。
+- PostgreSQL 需要实现引导和凭据分发，再检查 etcd 多数派、主库写入、两台备库回放、
+  故障切换与旧主库重新加入。

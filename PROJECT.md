@@ -1,4 +1,4 @@
-# k8s-env 自动化档案
+# polar-env 自动化档案
 
 > 只记录本项目相关事实与实测结论；平台契约（bootstrap、postCreate、结果判定）见
 > lightstar 仓库的 `docs/automation/SKILL.md`，设计见 `docs/k8s-env.md`（本独立仓库里这两个链接需按 lightstar 仓库路径阅读）。
@@ -9,7 +9,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 项目 / 仓库 | `git@github.com:danieldin95/k8s-env.git` |
+| 项目 / 仓库 | `git@github.com:danieldin95/polar-env.git`（原 `k8s-env`） |
 | 自动化脚本目录 | `k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
 | 入口 | `project.postCreate = "bash k8s/postcreate.sh"` |
 | 默认 ref | `main` |
@@ -148,4 +148,4 @@
 - 维护者：daniel
 - 最后验证：2026-12-20，254 / 250（LightStar/PolarStar 2.1.0）；k8s profile 运行代码 `b8e10b6`，k8s-ovn profile 验证环境代码 `a13a6f3`（之后补 OpenFlow/br-ex/超时修复）
 - 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
-- 复跑前按 README「快速开始」确认目标节点、模板、VNI 和项目 ref。
+- 复跑前按 [Create Env 填写步骤](README.md#create-env-填写步骤) 确认目标节点、模板、VNI 和项目 ref。
