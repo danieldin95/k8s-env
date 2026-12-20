@@ -17,7 +17,13 @@
 ```bash
 sudo -n timeout 15 curl -fsS --cacert /opt/polar-harbor/ca.crt https://10.81.0.2/api/v2.0/health
 sudo -n timeout 20 docker compose -f /opt/polar-harbor/harbor/docker-compose.yml ps
-sudo -n timeout 30 bash -c 'docker login 10.81.0.2 -u admin --password-stdin < /opt/polar-harbor/admin.password'
+sudo -n timeout 120 bash <<'CHECK'
+set -eu
+config=$(mktemp -d /run/harbor-client.XXXXXXXX)
+trap 'rm -rf "$config"' EXIT
+docker --config "$config" login 10.81.0.2 -u admin --password-stdin < /opt/polar-harbor/admin.password
+docker --config "$config" pull 10.81.0.2/library/polar-probe:latest
+CHECK
 ```
 
 从可访问该私网的客户端使用 `https://10.81.0.2`。通过受信任的渠道取得 `ca.crt` 并验证证书。

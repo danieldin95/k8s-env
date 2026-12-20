@@ -3,10 +3,10 @@
 > 只记录本项目相关事实与实测结论；平台契约（bootstrap、postCreate、结果判定）见
 > lightstar 仓库的 `docs/automation/SKILL.md`，设计见 `docs/k8s-env.md`（本独立仓库里这两个链接需按 lightstar 仓库路径阅读）。
 >
-> **状态：** 2026-12-20 完成 k8s 跨宿主机验证（`b8e10b6`，见 §8.1）。2026-12-19 完成 k8s 同宿主机验证（`3a17824`）与 ovn 验证（`a13a6f3`，之后补写 OpenFlow/br-ex/超时修复）。
+> **实测索引**　K8s 见第 8 节，OVN 见第 9 节，PostgreSQL 见第 10 节，Redis、Harbor、Ceph 见第 11 节。
 
-当前三个 profile 共用 `common/`，分别填写 `k8s/auto`、`ovn/auto`
-或 `postgresql/auto`。下文历史实测对应所列提交，尚未复跑新的 Python 入口。
+六个 profile 共用 `common/`。按样例的 `project.postCreate` 指定入口。
+历史实测对应所列提交，K8s 和 OVN 的 Python 入口尚未复跑。
 
 ## 1. 标识（以 k8s 为例）
 
@@ -50,7 +50,7 @@
 ## 3. 入口与超时
 
 未配置独立自动化仓库且 `project.postCreate` 留空时，内置 runner 执行
-[`.star/auto/30-case.sh`](.star/auto/30-case.sh)，将三个 profile 的使用说明写入
+[`.star/auto/30-case.sh`](.star/auto/30-case.sh)，将六个 profile 的使用说明写入
 引导日志和默认的 `~/star-auto.log`。结果行由 runner 输出，仅表示说明脚本的执行结果。
 此模式不部署集群。下文的就绪判据适用于显式填写部署入口的环境。
 
@@ -151,7 +151,7 @@
   - controller Pod 在修协议前 liveness 失败重启 1 次；修后 Ready。下次用修复后的 main 重建应不再重启。
 - 已知/待定：OVN DB 为 emptyDir（重启丢失逻辑配置）；OVN geneve 默认走管理网卡（chart `network.interface.tunnel: null`），未改为 overlay；`ovn-*` 版本/镜像源若变化需重新渲染清单；OVN 未接成 CNI，未创建逻辑交换机/端口。
 
-## 10. postgresql profile（仅离线测试）
+## 10. postgresql profile（2026-12-20）
 
 - [env.postgresql.json](env.postgresql.json) 启动三个 Ubuntu 24.04 成员，按顺序填写
   `postgresql=true` 和 `index=1` 至 `index=3`，统一执行 `postgresql/auto`。
@@ -159,12 +159,69 @@
 - [引导逻辑](postgresql/bootstrap.py) 直接使用 VM 中的 PostgreSQL 16、Patroni 和 etcd。
   首次签发节点证书依赖隔离私网。三端 etcd 健康、一个主库和两个流复制备库就绪、
   两台备库读到探测数据后，各成员才输出成功标记。引导总预算 3600 秒。
-- 本地运行 `python3 -B tests/test_postgresql.py`。尚未创建 ENV，软件安装、服务启动、
-  真实复制和故障切换待实测。端口、证书和诊断见 [PostgreSQL 文档](postgresql/README.md)。
+- `node-254` 实测 `6cac8a7`，任务 `ct-7e18a4bd1f6fc725`。控制台使用 `u24c4g-1`、TTL 1 天、
+  VNI 10003 和本次登录公钥。建机请求 15:47:41 UTC，最后一台于 15:51:20 UTC 完成。
+  三台均为 `stage=post-create state=done rc=0`，各一条 `automation_RESULT rc=0`。
+- PostgreSQL 16.16，三个 etcd 端点健康。停止初始主库 pg1 的 `polar-patroni` 后，
+  约 8.5 秒确认 pg3 可写。pg1 重启后以备库身份重新加入。pg1、pg2 均为 streaming，
+  切换前后写入均在三台读回，测试表已删除。此轮未模拟宿主机宕机。
+- 离线测试 `python3 -B tests/test_postgresql.py`，端口、证书和诊断见
+  [PostgreSQL 文档](postgresql/README.md)。
 
-## 11. 维护
+## 11. Redis、Harbor、Ceph（2026-12-21，UTC+8）
+
+三套环境分别创建于 `node-254`。各 VM 使用 `u24c4g-1`，Ubuntu 24.04 amd64，
+4 vCPU、4 GiB 内存、40 GiB 磁盘。控制台 TTL 1 天，登录公钥通过表单单独添加。
+三份 JSON 默认 TTL 4 小时，不附带任何登录公钥。集群成员均在同一宿主机。
+另用 README 的临时请求脚本分别读取六份样例，核对结果只增加顶层 `sshKeys`。
+在 redis-dev、ceph-check 和 harbor-final 的七台 VM 上核对 ubuntu 用户的
+`authorized_keys`，每台均只有本次选择的那把公钥。K8s 和 OVN 未重建集群。
+
+### Redis
+
+- `redis-dev`，任务 `ct-2efc5d5a6d46a898`，`dcd43b0`，`10.80.0.0/24`，VNI 10004。
+  00:21:23 创建，00:24:16 三台均完成 post-create，各有唯一 `automation_RESULT rc=0`。
+- Redis 7.0.15。写入第一笔探测数据，两个从库读回后停止 redis1 的 `polar-redis`，
+  保持本机 Sentinel 在线。约 12.1 秒后观察到三个 Sentinel 一致指向 redis3，
+  且 redis2 已连接新主库。再次写入并读回，恢复 redis1 后确认其以从库身份加入。
+  三端读回新值，删除测试键。三台 `CKQUORUM` 均确认 3 个可用 Sentinel。
+- 三台 Redis 和 Sentinel 均拒绝匿名命令，口令文件属主 root、权限 0600，
+  临时分发端口 18082 已关闭。此次停服切换由验收人员在引导成功后单独触发。
+
+### Harbor
+
+- 首轮 `harbor-dev` 用 `dcd43b0` 下载离线包时连接中断。`70f1c7d` 改为分段重试，
+  校验整个归档的 SHA-256 后再解包。在 `harbor-check` 上下载成功，组件健康，登录成功，
+  但推送时 Docker 请求 `/service/token` 报证书不受信任，post-create 失败。
+- 现场为 Docker 守护进程补充专用 CA 目录后，重新执行镜像推拉检查通过。
+  `272e892` 在加载镜像前配置该目录并重启 Docker，无需关闭 TLS 校验。
+- 用 `272e892` 全新创建 `harbor-final`，任务 `ct-2504501f5f6c2c6b`，
+  `10.81.0.0/24`，VNI 10025。00:49:46 创建，01:06:09 自动完成 post-create，
+  仅一条 `automation_RESULT rc=0`。引导中完成 HTTPS 登录、推送、删除本地镜像、
+  重新拉取和镜像 ID 比对，全程无需手工干预。
+- 复查 Harbor v2.16.0，健康接口报告的 7 个组件和 Docker 的 9 个容器均为 healthy。
+  nginx 仅在 `10.81.0.2` 发布 80 和 443，匿名访问 `/v2/` 返回 401。
+  再次登录并拉取 `library/polar-probe:latest`，仓库 API 与本地清单摘要一致。
+
+### Ceph
+
+- 首轮 `ceph-dev` 用 `dcd43b0` 引导。Ceph 19.2.3 遇到非空 MON 目录时跳过初始化，
+  命令仍返回 0。另有 MGR 备用数量在状态 JSON 中使用 `num_standbys` 的差异。
+  首轮现场修复后仅用于调试。`70f1c7d` 将临时输入移至独立目录，检查实际生成的
+  MON 数据库和 keyring，同时关闭不安全的 global ID reclaim，兼容两种 MGR 计数。
+- 以 `70f1c7d` 创建全新的 `ceph-check`，任务 `ct-a2b130bc8ad4a2bf`，
+  `10.82.0.0/24`，VNI 10016。00:30:03 创建，00:34:20 三台全部完成 post-create，
+  每台各一条 `automation_RESULT rc=0`。三个 MON 达成 quorum，一个 active 和两个
+  standby MGR，三个 OSD up/in。确认每台 OSD 使用一个 8 GiB 普通文件，分发端口 18083 已关闭。
+- `polar` 池三副本，最小副本数 2。三端 RADOS 探测通过。在 ceph1 导入 1 MiB 随机
+  RBD 镜像，ceph2、ceph3 分别导出，内容逐字节一致。测试镜像已删除。
+- 引导完成后停止 ceph3 上的 osd.0，确认 PG 降级时旧对象可读且可覆盖写入。
+  恢复 osd.0 后 33 个 PG 全部 active+clean，三端 `HEALTH_OK`，读回新值后删除探测对象。
+  未模拟宿主机宕机或磁盘损坏。
+
+## 12. 维护
 
 - 维护者：daniel
-- 最后验证：2026-12-20，254 / 250（LightStar/PolarStar 2.1.0）；k8s profile 运行代码 `b8e10b6`，ovn profile 验证环境代码 `a13a6f3`（之后补 OpenFlow/br-ex/超时修复）
+- 最近验证在 2026-12-21 的 node-254 上进行，各环境的提交、范围和现场处理见第 8 至 11 节。
 - 设计依据：lightstar 仓库 `docs/k8s-env.md`（含 spike 清单、验收清单 A1–A10、风险）
 - 复跑前按 [Create Env 填写步骤](README.md#create-env-填写步骤) 确认目标节点、模板、VNI 和项目 ref。

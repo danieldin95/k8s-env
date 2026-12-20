@@ -8,9 +8,9 @@
 | [k8s](k8s/) | 1 个 master、1–15 个 worker。kubeadm 初始化 Kubernetes，containerd 运行容器，Flannel 提供 Pod 网络 | [env.json](env.json) · 双节点同宿主机和跨宿主机均有实测记录 |
 | [ovn](ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
 | [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 254 已实测复制及主库停服切换 |
-| [Redis](redis/README.md) | 1 主 2 从，每台运行 Sentinel | [env.redis.json](env.redis.json) |
-| [Harbor](harbor/README.md) | 单机 Docker Compose、HTTPS 镜像仓库 | [env.harbor.json](env.harbor.json) |
-| [Ceph](ceph/README.md) | 3 MON、3 MGR、3 文件型 BlueStore OSD | [env.ceph.json](env.ceph.json) |
+| [Redis](redis/README.md) | 1 主 2 从，每台运行 Sentinel | [env.redis.json](env.redis.json) · 254 已实测复制及 Sentinel 切换 |
+| [Harbor](harbor/README.md) | 单机 Docker Compose、HTTPS 镜像仓库 | [env.harbor.json](env.harbor.json) · 254 已实测登录、推送和拉取 |
+| [Ceph](ceph/README.md) | 3 MON、3 MGR、3 文件型 BlueStore OSD | [env.ceph.json](env.ceph.json) · 254 已实测 RBD、降级读写和恢复 |
 
 [部署拓扑](#部署拓扑) · [准备资源](#create-env-前要准备什么) · [填写 Create Env](#create-env-填写步骤) · [检查就绪](#创建后如何判断就绪)
 
@@ -41,14 +41,15 @@ bash .star/auto/30-case.sh
 | 登录公钥 SSH public keys | 操作者的 SSH 公钥 | 需要登录 VM 时填写，每行一把公钥。与克隆 Git 仓库使用的部署密钥分开配置 |
 | 出网与 DNS | 管理网卡 DHCP | VM 能解析并访问 Git、Ubuntu apt 和所选环境的软件包源、容器镜像仓库 |
 
-**Template or image** 下拉框选 `u24c4g` 即可，模板已引用系统镜像。若直接选 Image，
+**Template or image** 选择目标节点上引用该镜像的模板。254 在本轮验证时使用 `u24c4g-1`，
+旧样例中的 `u24c4g` 要按实际目录替换。若直接选 Image，
 需另行核对资源、默认用户、管理网络和免密 sudo。表中的 Image 指 VM 系统镜像，容器镜像由引导脚本拉取。
 
 ## Create Env 填写步骤
 
 ### 1. 环境与实例
 
-下面先列出原有三套环境，Redis、Harbor、Ceph 见下方附表。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
+按下方两张表选择一套环境。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
 短期测试可填 `1`。六个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
 到期会回收整个 ENV，需要保留的数据请提前备份到环境外。
 
@@ -74,7 +75,7 @@ bash .star/auto/30-case.sh
 
 ### 2. 每台实例的 Labels
 
-按所选环境添加以下实例。每一行的标签只填在该实例的 **Labels** 框中。
+Redis、Harbor 和 Ceph 按上表添加成员。K8s、OVN 和 PostgreSQL 按下表添加实例。每一行的标签只填在该实例的 **Labels** 框中。
 每个实例可填写多个标签，用中英文逗号或换行分隔，例如 `worker=true, zone=east`。
 最后一列供核对，IP 由平台分配。
 
@@ -105,7 +106,8 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 ### 3. 私有网络 Networks
 
 在 **Create Env** 中新增一条环境私有 VXLAN，勾选本环境的**所有实例**。表单自动使用
-`vxlan-mesh`，私网关闭 DHCP。按下表填写，注意替换表单预填的默认网段。
+`vxlan-mesh`，私网关闭 DHCP。请替换表单预填的默认网段。
+Redis、Harbor 和 Ceph 的参数见第一步，其余三套见下表。
 
 | 环境 | Name | Prefix | MTU | VNI 示例 |
 | --- | --- | --- | --- | --- |
@@ -130,15 +132,18 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | Pod 与 Service | 两套 Kubernetes 各自使用 Pod 网段 `10.244.0.0/16`、Service 网段 `10.96.0.0/12`。Flannel VXLAN 走节点私网（UDP 8472），私网 MTU 1450 时 Pod MTU 为 1400。无需在表单中另建这两条网络 |
 | ovn | OVN 位于 `openstack` 命名空间。当前清单按默认路由选择 Geneve 隧道地址，通常走管理网卡。跨宿主机测试 OVN 数据面前要单独确认这些地址互通 |
 | PostgreSQL | 私网承载 PostgreSQL 连接和复制（TCP 5432）、Patroni API（TCP 8008）、etcd 客户端和成员通信（TCP 2379、2380）。仅引导时 pg2、pg3 访问 pg1 的 TCP 18081 申请证书。不配置 Pod、Service 网段或 VIP |
+| Redis | TCP 6379 承载读写和复制，26379 提供 Sentinel 发现，18082 仅供首次引导 |
+| Harbor | TCP 443 提供 HTTPS UI 和 Registry，80 用于跳转。仅在 ENV 私网发布 |
+| Ceph | MON 使用 TCP 3300 和 6789，放通私网成员间的 OSD、MGR 动态端口，18083 仅供首次引导 |
 
-如需修改私网前缀或 MTU，同步检查 [k8s/config.env](k8s/config.env)、
-[ovn/config.env](ovn/config.env) 或 [postgresql/config.env](postgresql/config.env) 中的 `OVERLAY_SUBNET`、`OVERLAY_MTU`。
+如需修改私网前缀或 MTU，同步检查对应服务目录内 `config.env` 中的 `OVERLAY_SUBNET`、`OVERLAY_MTU`。
 私网、管理网、Pod 和 Service 网段应彼此错开。Kubernetes 修改 MTU 或 Pod 网段时，还要同步
 [Flannel 清单](k8s/flannel.yaml) 的 `Backend.MTU` 或 `Network`。
 
 ### 4. 项目、密钥与 Post-create commands
 
 同一 ENV 的所有实例共用下列项目配置。登录公钥和部署密钥按前面的资源表选择。
+Redis、Harbor 和 Ceph 样例当前使用 `verify/redis-harbor-ceph-1221`，合入主分支后可改为 `main`。
 
 | 表单项 | 填写内容 |
 | --- | --- |
@@ -154,7 +159,7 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 项目目录中为文件添加执行权限并直接运行。入口通过首行 `#!` 指定解释器，客户机需预装
 `/usr/bin/python3` 和 Bash（用于读取 `config.env`）。各目录也提供 `auto.sh`，可从 Bash 调用。
 已有环境切换到新版代码时，请在重新引导前将命令更新为上表中对应的路径。
-PostgreSQL 会拒绝覆盖已有数据的实例。
+PostgreSQL、Redis、Harbor、Ceph 要求全新 VM。日常重启使用各自的服务管理命令，避免重复初始化。
 
 提交前核对 **环境名唯一、每台实例有标签、私网已勾选全部实例、网段与命令匹配**。
 若要用 JSON 创建，复制对应样例并按上表修改。注意样例在顶层和 `members[]` 都指定了
@@ -204,7 +209,15 @@ sudo -n -u postgres timeout 20 patronictl -c /etc/polar-postgresql/patroni.yml l
 ```
 
 引导还会检查三个 etcd 端点、主库的两条流复制连接和两台备库对探测数据的回放。
-详见 [PostgreSQL 使用说明](postgresql/README.md)。测试结束后删除整个 ENV 或等待 TTL 回收。
+详见 [PostgreSQL 使用说明](postgresql/README.md)。
+
+| 其他环境 | 成功标记之前执行的检查 | 手动复查 |
+| --- | --- | --- |
+| Redis | 三个 Sentinel 认同同一主库，两个从库读回随机键 | [查询当前主库和复制状态](redis/README.md) |
+| Harbor | 组件健康，HTTPS 登录、推送、移除本地镜像、拉取并比较镜像 ID | [查看服务和仓库](harbor/README.md) |
+| Ceph | 三个 MON 达成 quorum、三个 MGR 就绪、三个 OSD up/in、PG 正常、三副本对象读写 | [查看 Ceph 和 RBD](ceph/README.md) |
+
+测试结束后删除整个 ENV 或等待 TTL 回收。
 
 ## 使用 JSON 样例创建
 
@@ -340,6 +353,15 @@ flowchart TB
 三台 VM 各用 systemd 运行 etcd 和 Patroni，Patroni 管理本机 PostgreSQL。
 每个 Patroni 都配置了全部三个 etcd 端点。图示以 pg1 为主库，实际主库由选举决定。
 
+### Redis、Harbor 和 Ceph
+
+- **Redis** 的三台 VM 各运行 Redis 和 Sentinel。初始主库 redis1 向 redis2、redis3
+  异步复制。三个 Sentinel 监控 `polar` 组，切换后客户端需重新发现主库。
+- **Harbor** 的单台 VM 运行 Docker Compose。客户端通过 HTTPS 访问私网的 nginx，
+  由 nginx 转发给 UI、API 和镜像仓库。数据目录随 VM 回收。
+- **Ceph** 每台 VM 各运行一个 MON、一个 MGR 和一个文件型 OSD。一个 MGR 活跃，两个备用。
+  `polar` 池按 VM 分布三份数据。同一宿主机上的三台 VM 无法承受该宿主机整体故障。
+
 ## 实现与实测记录
 
 以下实测记录对应当时的代码版本。K8s 和 OVN 的 Python 入口尚未在真实 ENV 中复跑。
@@ -352,6 +374,9 @@ flowchart TB
   [OVN 清单](ovn/manifests/ovn.yaml)。软件源、桥和等待上限见 [OVN 配置](ovn/config.env)。
 - [PostgreSQL 引导](postgresql/bootstrap.py) 在三台 VM 上配置 etcd、Patroni 和 PostgreSQL，
   并检查主备复制。软件源和引导参数见 [PostgreSQL 配置](postgresql/config.env)。
+- 2026-12-21 在 `node-254` 分别验证了 [Redis](redis/bootstrap.py)、
+  [Harbor](harbor/bootstrap.py) 和 [Ceph](ceph/bootstrap.py)。七台 VM 均完成自动引导。
+  各轮任务、故障切换和恢复记录见 [PROJECT.md 第 11 节](PROJECT.md#11-redisharborceph2026-12-21utc8)。
 - 2026-12-19 在 `node-254` 完成双节点 k8s 和 ovn 测试。2026-12-20 在
   `node-254` 和 `node-250` 完成双节点 k8s 测试，跨宿主机 Pod、DNS、Service 访问通过。
   多 worker 仅做过离线模拟。对应代码版本、现场处理、已知限制和复跑条件见 [PROJECT.md](PROJECT.md)。
