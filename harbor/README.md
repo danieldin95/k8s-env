@@ -1,0 +1,21 @@
+# Harbor HTTPS 镜像仓库
+
+[env.harbor.json](../env.harbor.json) 使用一台 Ubuntu 24.04 amd64 VM，标签
+`harbor=true, index=1`，入口 `harbor/auto`。连接专用私网 `10.81.0.0/24`，MTU 1450。
+脚本在私网 `10.81.0.2` 发布 TCP 443 和重定向端口 80。管理网仅用于出网和 SSH。
+
+使用 Ubuntu Docker 和 Compose v2，下载并核对
+[Harbor v2.16.0 离线包](https://github.com/goharbor/harbor/releases/tag/v2.16.0)。
+需要访问 GitHub Releases，保留至少 12 GiB 空间。脚本生成独立的临时环境 CA 和服务证书，
+将 CA 安装到本机 Docker 的专用信任目录。使用随机管理员口令登录，推送小型测试镜像，
+删除本地副本后重新拉取，比较镜像 ID。仓库保留 `library/polar-probe:latest` 供检查。
+
+```bash
+sudo -n timeout 15 curl -fsS --cacert /opt/polar-harbor/ca.crt https://10.81.0.2/api/v2.0/health
+sudo -n timeout 20 docker compose -f /opt/polar-harbor/harbor/docker-compose.yml ps
+sudo -n timeout 30 bash -c 'docker login 10.81.0.2 -u admin --password-stdin < /opt/polar-harbor/admin.password'
+```
+
+从可访问该私网的客户端使用 `https://10.81.0.2`。通过受信任的渠道取得 `ca.crt` 并验证证书。
+初始管理员口令只保存在 VM 的 root 可读目录中。单机数据在 `/opt/polar-harbor/data`，
+随 ENV 一起回收。安装日志为 `/var/log/polar-harbor.log`，全局预算 5400 秒。

@@ -7,13 +7,16 @@
 | --- | --- | --- |
 | [k8s](k8s/) | 1 个 master、1–15 个 worker。kubeadm 初始化 Kubernetes，containerd 运行容器，Flannel 提供 Pod 网络 | [env.json](env.json) · 双节点同宿主机和跨宿主机均有实测记录 |
 | [ovn](ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
-| [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 仅离线测试，尚未实机验证 |
+| [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 254 已实测复制及主库停服切换 |
+| [Redis](redis/README.md) | 1 主 2 从，每台运行 Sentinel | [env.redis.json](env.redis.json) |
+| [Harbor](harbor/README.md) | 单机 Docker Compose、HTTPS 镜像仓库 | [env.harbor.json](env.harbor.json) |
+| [Ceph](ceph/README.md) | 3 MON、3 MGR、3 文件型 BlueStore OSD | [env.ceph.json](env.ceph.json) |
 
 [部署拓扑](#部署拓扑) · [准备资源](#create-env-前要准备什么) · [填写 Create Env](#create-env-填写步骤) · [检查就绪](#创建后如何判断就绪)
 
 ## 查看使用说明
 
-在仓库根目录运行以下命令，可查看三套环境的入口、实例标签、私网参数和检查命令。
+在仓库根目录运行以下命令，可查看六套环境的入口、实例标签、私网参数和检查命令。
 
 ```bash
 bash .star/auto/30-case.sh
@@ -22,7 +25,7 @@ bash .star/auto/30-case.sh
 在 PolarStar 中将 **Automation repo URL** 和 **Post-create commands** 都留空时，
 内置 runner 会执行[使用说明脚本](.star/auto/30-case.sh)。可在引导日志或客户机的
 `~/star-auto.log` 查看输出。**此时成功标记只表示说明已输出，集群尚未部署。**
-要部署集群，请在创建 ENV 时填写 `k8s/auto`、`ovn/auto` 或 `postgresql/auto`。
+要部署集群，请在创建 ENV 时填写 `k8s/auto`、`ovn/auto`、`postgresql/auto`、`redis/auto`、`harbor/auto` 或 `ceph/auto`。
 
 ## Create Env 前要准备什么
 
@@ -45,8 +48,8 @@ bash .star/auto/30-case.sh
 
 ### 1. 环境与实例
 
-按目标环境填写一列。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
-短期测试可填 `1`。三个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
+下面先列出原有三套环境，Redis、Harbor、Ceph 见下方附表。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
+短期测试可填 `1`。六个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
 到期会回收整个 ENV，需要保留的数据请提前备份到环境外。
 
 | 表单项 | k8s | ovn | postgresql |
@@ -56,6 +59,16 @@ bash .star/auto/30-case.sh
 | 追加实例 | `worker` | `worker` | `pg2`、`pg3` |
 | 每台的 Node / Template | `node-254` / `u24c4g` | `node-254` / `u24c4g` | `node-254` / `u24c4g` |
 | Clone mode | `linked` | `linked` | `linked` |
+
+以下三套环境使用 `node-254` 的 `u24c4g-1`，每台 4 vCPU、4 GiB 内存、40 GiB 磁盘。
+按表中顺序添加成员，分别设置字符串标签 `index=1`、`index=2`、`index=3`，单机仅填 `index=1`。
+所有成员接入同一条专用 VXLAN，MTU 1450。首次引导信任该网段，勿接入其他实例。
+
+| 环境 | 按顺序添加 | 每台的额外标签 | 私网及前缀 | VNI 示例 | Post-create commands |
+| --- | --- | --- | --- | --- | --- |
+| `redis-dev` | redis1、redis2、redis3 | `redis=true` | `redis-net` · `10.80.0.0/24` | 10004 | `redis/auto` |
+| `harbor-dev` | harbor1 | `harbor=true` | `harbor-net` · `10.81.0.0/24` | 10005 | `harbor/auto` |
+| `ceph-dev` | ceph1、ceph2、ceph3 | `ceph=true` | `ceph-net` · `10.82.0.0/24` | 10006 | `ceph/auto` |
 
 同宿主机适合功能测试。要测试 PostgreSQL 在任意一台宿主机故障后仍能保持多数派，应把三台 VM 分别放到三台独立宿主机。
 
@@ -134,8 +147,8 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | Guest path | 可留空使用默认路径 |
 | Deploy key | 样例为 `go`，JSON 对应 `project.auth.secretRef` |
 | Automation repo URL | 留空，引导脚本已在项目仓库中 |
-| Post-create commands | k8s 填 `k8s/auto`，ovn 填 `ovn/auto`。PostgreSQL 填 `postgresql/auto` |
-| SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。复用样例前替换两个 k8s 样例中的公钥，PostgreSQL 样例默认不注入登录公钥 |
+| Post-create commands | 填写对应目录的 `auto` 路径，见各样例的 `project.postCreate` |
+| SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。所有样例默认不注入登录公钥 |
 
 `project.postCreate` 只填对应的文件路径。首次引导和重新引导时，Polar 都会以初始用户在
 项目目录中为文件添加执行权限并直接运行。入口通过首行 `#!` 指定解释器，客户机需预装
@@ -212,13 +225,42 @@ python3 "$runner" run env.ovn.json --timeout 10800
 # PostgreSQL + Patroni + etcd
 python3 "$runner" run env.postgresql.json --timeout 4200
 
+# Redis、Harbor、Ceph
+python3 "$runner" run env.redis.json --timeout 4200
+python3 "$runner" run env.harbor.json --timeout 6000
+python3 "$runner" run env.ceph.json --timeout 4200
+
 # 重新跟踪已有环境，按实际名称替换
 python3 "$runner" follow k8s-dev --timeout 4200
 ```
 
+### 给本次请求添加 SSH 公钥
+
+六份 JSON 均不含登录公钥。Dashboard 可选择已保存的公钥。用 API 时，可在子 Shell 中
+生成仅本次使用的请求。按需替换样例、公钥路径和分支，部署密钥 `go` 只用于克隆项目。
+提交前确认每个成员的模板存在，Git ref 包含对应入口，VNI 空闲。
+
+```bash
+(
+  set -eu
+  request=$(mktemp)
+  trap 'rm -f "$request"' EXIT
+  python3 - env.redis.json "$HOME/.ssh/id_ed25519.pub" >"$request" <<'PYTHON'
+import json, pathlib, sys
+spec = json.loads(pathlib.Path(sys.argv[1]).read_text())
+key = pathlib.Path(sys.argv[2]).read_text().strip()
+if not key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")) or len(key.splitlines()) != 1:
+    raise SystemExit("请指定单行 OpenSSH 公钥")
+spec["sshKeys"] = [key]
+json.dump(spec, sys.stdout)
+PYTHON
+  python3 ../lightstar/docs/automation/polarstar-env/scripts/run_env.py run "$request" --timeout 6000
+)
+```
+
 ## 部署拓扑
 
-图中方框表示 VM 或工作负载，地址为 ENV 私网地址。三个样例都把 VM 放在 `node-254`。
+图中方框表示 VM 或工作负载，地址为 ENV 私网地址。六个样例都把 VM 放在 `node-254`。
 跨宿主机部署时修改各实例的 Node，PolarStar 负责连接宿主机之间的 VXLAN。
 
 ### k8s
@@ -300,7 +342,7 @@ flowchart TB
 
 ## 实现与实测记录
 
-以下实测记录对应当时的代码版本。三个 profile 的 Python 入口尚未在真实 ENV 中验证。
+以下实测记录对应当时的代码版本。K8s 和 OVN 的 Python 入口尚未在真实 ENV 中复跑。
 
 - [Kubernetes 引导](k8s/auto) 使用 kubeadm、containerd 和 Flannel。
   [公共模块](common/context.py) 解析标签，[网络模块](common/network.py) 选择私网 IP，
@@ -322,4 +364,4 @@ flowchart TB
 - 使用修复后的脚本复跑 ovn 全自动引导，确认 apt 下载、OpenFlow 协商和 `br-ex`。
   当前 OVN 数据库使用 `emptyDir`，需要长期保存配置时应另配持久卷。
 - 待平台下发完整成员拓扑后，用明确的成员地址替代 worker 查找 master 时的网段扫描。
-- 在真实 ENV 中验证 PostgreSQL 首次引导、主备回放、故障切换与旧主库重新加入。
+- PostgreSQL 已通过同宿主机的停服切换，跨宿主机故障仍待验证。

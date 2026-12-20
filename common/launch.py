@@ -35,9 +35,9 @@ def launch(profile):
         seconds = number(cfg, "GLOBAL_BUDGET_SECONDS", 300, 86400)
         args = ["timeout", "-k", "30", str(seconds), "/usr/bin/python3",
                 "-EsB", "-m", profile + ".bootstrap"]
+        if profile in {"postgresql", "redis", "harbor", "ceph"} and os.geteuid():
+            args[:0] = ["sudo", "-n"]
         if profile == "postgresql":
-            if os.geteuid():
-                args[:0] = ["sudo", "-n"]
             args.extend(cfg[k] for k in ("OVERLAY_SUBNET", "OVERLAY_MTU", "ENROLL_PORT",
                                           "UBUNTU_MIRROR", "GLOBAL_BUDGET_SECONDS"))
         if profile == "ovn":

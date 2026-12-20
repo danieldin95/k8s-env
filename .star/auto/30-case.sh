@@ -8,7 +8,8 @@ Post-create commands 留空时只显示本说明，未部署集群。
 部署时每个 ENV 选择下列一套配置，所有成员共用同一个入口。
 
 Create Env 公共设置
-  Image 选 ubuntu-24.04，示例模板 u24c4g（4 vCPU、4 GiB 内存、40 GiB 磁盘）。
+  Image 选 ubuntu-24.04，示例模板 u24c4g 或 u24c4g-1（4 vCPU、4 GiB 内存、40 GiB 磁盘）。
+  样例均不附带登录公钥。需要 SSH 时，请在创建请求中添加自己的公钥。
   初始用户需能执行 sudo -n，预装 Python 3、Bash 和 timeout。
   管理网负责 DNS 和出网。新建私有 vxlan-mesh，勾选全部成员，MTU 1450。
   下列 VNI 仅为示例，请选空闲值或让平台分配。nodes 标签由平台写入。
@@ -42,5 +43,27 @@ Create Env 公共设置
   在任一成员上检查 1 个 Leader 和 2 个 Replica。
     sudo -n -u postgres timeout 20 patronictl -c /etc/polar-postgresql/patroni.yml list
 
-完整配置、部署拓扑和验证步骤见 README.md、ovn/README.md 和 postgresql/README.md。
+4. Redis  ·  1 主 2 从 + 3 Sentinel  ·  env.redis.json
+  Post-create commands  redis/auto
+  私网  redis-net  10.80.0.0/24  VNI 10004
+  成员  redis1  redis=true, index=1  10.80.0.2
+        redis2  redis=true, index=2  10.80.0.3
+        redis3  redis=true, index=3  10.80.0.4
+  初始主库 redis1。Sentinel 组名 polar，检查命令见 redis/README.md。
+
+5. Harbor  ·  单机 HTTPS 镜像仓库  ·  env.harbor.json
+  Post-create commands  harbor/auto
+  私网  harbor-net  10.81.0.0/24  VNI 10005
+  成员  harbor1  harbor=true, index=1  10.81.0.2
+  在 VM 内检查组件状态和 library/polar-probe 镜像，见 harbor/README.md。
+
+6. Ceph  ·  3 MON + 3 MGR + 3 文件型 OSD  ·  env.ceph.json
+  Post-create commands  ceph/auto
+  私网  ceph-net  10.82.0.0/24  VNI 10006
+  成员  ceph1  ceph=true, index=1  10.82.0.2
+        ceph2  ceph=true, index=2  10.82.0.3
+        ceph3  ceph=true, index=3  10.82.0.4
+  在任一成员运行 sudo -n timeout 20 ceph -s 检查集群，见 ceph/README.md。
+
+完整配置、部署拓扑和验证步骤见 README.md 和各目录的 README.md。
 GUIDE

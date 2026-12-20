@@ -1,4 +1,4 @@
-"""Ubuntu package operations shared by all three profiles."""
+"""Ubuntu package operations shared by profiles."""
 import re
 from pathlib import Path
 

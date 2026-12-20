@@ -16,7 +16,8 @@ from common.runtime import Runtime
 from common.network import overlay_ip
 from k8s.context import config
 
-SAMPLES = {"k8s": "env.json", "ovn": "env.ovn.json", "postgresql": "env.postgresql.json"}
+SAMPLES = {"k8s": "env.json", **{name: f"env.{name}.json"
+                                for name in ("ovn", "postgresql", "redis", "harbor", "ceph")}}
 
 
 class Common(unittest.TestCase):
@@ -32,7 +33,8 @@ class Common(unittest.TestCase):
             self.assertEqual(network["mtu"], int(cfg["OVERLAY_MTU"]))
             for value in (entry, data["name"], network["name"], network["prefix"]):
                 self.assertIn("`" + value + "`", readme)
-            if name != "postgresql":
+            self.assertNotIn("sshKeys", data)
+            if name in ("k8s", "ovn"):
                 self.assertEqual(config(cfg).CNI, "flannel")
 
     def test_default_usage(self):
