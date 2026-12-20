@@ -59,6 +59,14 @@ def certificates(rt, ip):
     trust = Path("/etc/docker/certs.d") / ip
     trust.mkdir(parents=True)
     shutil.copyfile(CA, trust / "ca.crt")
+    # The registry's token endpoint uses dockerd's default CA pool.
+    dropin = Path("/etc/systemd/system/docker.service.d")
+    dropin.mkdir(exist_ok=True)
+    write(dropin / "polar-harbor.conf",
+          f"[Service]\nEnvironment=SSL_CERT_DIR=/etc/ssl/certs:{trust}\n", mode=0o644)
+    rt.service("daemon-reload")
+    rt.service("enable", "docker.service")
+    rt.service("restart", "docker.service", timeout=90)
 
 
 def download(rt, cfg, archive):
@@ -164,7 +172,6 @@ def main():
     admin = "Aa1" + secrets.token_hex(12)
     write(ROOT / "admin.password", admin + "\n")
     certificates(rt, node.ip)
-    rt.service("enable", "--now", "docker.service", timeout=90)
     install(rt, cfg, node.ip, admin)
     verify(rt, node.ip, admin)
 

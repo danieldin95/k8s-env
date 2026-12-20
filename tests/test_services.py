@@ -1,9 +1,14 @@
 """Exercise the service profiles without touching systemd or the network."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 import io
 import json
-import tempfile
 from pathlib import Path
+import queue
+import socket
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,7 +18,8 @@ sys.path.insert(0, str(ROOT))
 from ceph import bootstrap as ceph
 from common.context import ENV_LABEL
 from common.guest import topology
-from common.peers import identity, receive
+from common.peers import distribute, identity, receive
+from common.runtime import Runtime
 from harbor import bootstrap as harbor
 from redis import bootstrap as redis
 
@@ -47,6 +53,35 @@ class Services(unittest.TestCase):
         sock.makefile.return_value = io.BytesIO(b'"incomplete"')
         with self.assertRaises(ValueError):
             receive(sock)
+
+    def test_private_distribution(self):
+        class LocalRuntime(Runtime):
+            # macOS lacks GNU timeout. Keep a Python deadline for openssl.
+            def run(self, *cmd, sensitive):
+                subprocess.run(cmd, check=True, capture_output=True, timeout=self.remaining(10))
+
+        incoming = queue.Queue()
+
+        def connect(address, timeout, source_address):
+            server, client = socket.socketpair()
+            incoming.put((server, source_address))
+            return client
+
+        listener = Mock()
+        listener.accept.side_effect = lambda: incoming.get(timeout=12)
+        generate = Mock(return_value={"cluster": "test"})
+        # The hosts are simulated, but the TLS handshake and replies are real.
+        with tempfile.TemporaryDirectory() as tmp:
+            original = tempfile.TemporaryDirectory
+            with patch("common.peers.tempfile.TemporaryDirectory", side_effect=lambda dir: original(dir=tmp)), \
+                    patch("socket.create_server", return_value=closing(listener)), \
+                    patch("socket.create_connection", connect), ThreadPoolExecutor(3) as pool:
+                tasks = [pool.submit(distribute, LocalRuntime(20), member("ceph", i),
+                                     {"ENROLL_PORT": "18083"}, generate) for i in range(1, 4)]
+                for task in tasks:
+                    self.assertEqual(task.result(timeout=25), {"cluster": "test"})
+            generate.assert_called_once()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_redis(self):
         ips = member("redis").ips
@@ -92,8 +127,6 @@ class Services(unittest.TestCase):
         self.assertFalse(ceph.members_ready(state))
 
     def test_download(self):
-        from contextlib import nullcontext
-
         class Transfer:
             def limit(self, _):
                 return nullcontext()

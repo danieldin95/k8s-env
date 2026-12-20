@@ -9,7 +9,9 @@
 引导需访问 `api.github.com` 和 `release-assets.githubusercontent.com`。
 下载按 8 MiB 分段，失败的分段单独重试。升级时一同核对 `config.env` 中的版本、
 资产 ID、字节数和 SHA-256。至少保留 12 GiB 可用空间。脚本生成独立的临时环境 CA 和服务证书，
-将 CA 安装到本机 Docker 的专用信任目录。使用随机管理员口令登录，推送小型测试镜像，
+签发后删除 CA 私钥。将 CA 安装到本机 Docker 的专用信任目录，通过 systemd 的
+`SSL_CERT_DIR` 让 Docker 守护进程请求授权令牌时也信任该目录，保留系统默认信任目录。
+使用随机管理员口令登录，推送小型测试镜像，
 删除本地副本后重新拉取，比较镜像 ID。仓库保留 `library/polar-probe:latest` 供检查。
 
 ```bash
