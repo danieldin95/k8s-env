@@ -11,6 +11,19 @@
 
 [部署拓扑](#部署拓扑) · [准备资源](#create-env-前要准备什么) · [填写 Create Env](#create-env-填写步骤) · [检查就绪](#创建后如何判断就绪)
 
+## 查看使用说明
+
+在仓库根目录运行以下命令，可查看三套环境的入口、实例标签、私网参数和检查命令。
+
+```bash
+bash .star/auto/30-case.sh
+```
+
+在 PolarStar 中将 **Automation repo URL** 和 **Post-create commands** 都留空时，
+内置 runner 会执行[使用说明脚本](.star/auto/30-case.sh)。可在引导日志或客户机的
+`~/star-auto.log` 查看输出。**此时成功标记只表示说明已输出，集群尚未部署。**
+要部署集群，请在创建 ENV 时填写 `k8s/auto`、`ovn/auto` 或 `postgresql/auto`。
+
 ## Create Env 前要准备什么
 
 在每台目标宿主机上确认以下资源可用。表中的资源名来自 `node-254` 样例，换节点时按实际目录选择。
@@ -136,7 +149,7 @@ PostgreSQL 会拒绝覆盖已有数据的实例。
 
 ## 创建后如何判断就绪
 
-PolarStar 的 `ready` 表示 VM 已启动。逐台查看 bootstrap 日志，确认每台均有
+PolarStar 的 `ready` 表示 VM 已启动。填写部署入口后，逐台查看 bootstrap 日志，确认每台均有
 `stage=post-create state=done`，且仅出现一次 `automation_RESULT rc=0`。
 失败时先查看 `/var/log/star-bootstrap.log`。PostgreSQL 安装日志在 `/var/log/polar-postgresql.log`。
 Kubernetes 诊断目录为 `~/k8s-env-logs/` 和 OVN 环境的 `~/ovn-logs/`。

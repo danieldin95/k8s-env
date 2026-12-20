@@ -35,6 +35,23 @@ class Common(unittest.TestCase):
             if name != "postgresql":
                 self.assertEqual(config(cfg).CNI, "flannel")
 
+    def test_default_usage(self):
+        result = subprocess.run(["bash", ".star/auto/30-case.sh"], cwd=ROOT, timeout=5,
+                                text=True, capture_output=True, check=True)
+        self.assertIn("未部署集群", result.stdout)
+        self.assertNotIn("automation_RESULT", result.stdout)
+        sections = result.stdout.strip().split("\n\n")
+        for name, sample in SAMPLES.items():
+            data = json.loads((ROOT / sample).read_text())
+            section, = [s for s in sections if data["project"]["postCreate"] in s]
+            network = data["networks"][0]
+            for value in (sample, network["name"], network["prefix"], str(network["vni"])):
+                self.assertIn(value, section, name)
+            self.assertIn(f'MTU {network["mtu"]}', result.stdout)
+            for member in data["members"]:
+                labels = ", ".join(f"{k}={v}" for k, v in member["labels"].items())
+                self.assertIn(f'{member["name"]}  {labels}', section)
+
     def test_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             for program in ("sudo", "timeout"):

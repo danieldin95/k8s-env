@@ -13,7 +13,7 @@
 | 项 | 值 |
 | --- | --- |
 | 项目 / 仓库 | `git@github.com:danieldin95/polar-env.git`（原 `k8s-env`） |
-| 自动化脚本目录 | `k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
+| 自动化脚本目录 | `k8s/` 负责部署，`.star/auto/` 负责显示使用说明 |
 | 入口 | `project.postCreate = "k8s/auto"` |
 | 默认 ref | `main` |
 | 环境名 | `k8s-dev`（`env.json`；可按批次改名） |
@@ -48,6 +48,11 @@
 | `KUBELET_RESOLV_CONF` | 留空（自动） | 实测 `/etc/resolv.conf` 为 systemd-resolved stub，脚本自动设为 `/run/systemd/resolve/resolv.conf` |
 
 ## 3. 入口与超时
+
+未配置独立自动化仓库且 `project.postCreate` 留空时，内置 runner 执行
+[`.star/auto/30-case.sh`](.star/auto/30-case.sh)，将三个 profile 的使用说明写入
+引导日志和默认的 `~/star-auto.log`。结果行由 runner 输出，仅表示说明脚本的执行结果。
+此模式不部署集群。下文的就绪判据适用于显式填写部署入口的环境。
 
 - 模式：自定义命令 `k8s/auto`（平台不运行内置阶段 runner）。
 - 就绪：脚本退出 0 = bootstrap `post-create done`；成功时每个成员输出唯一 `automation_RESULT rc=0`。
