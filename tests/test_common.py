@@ -27,7 +27,7 @@ class Common(unittest.TestCase):
             cfg = settings(name)
             network = data["networks"][0]
             entry = data["project"]["postCreate"]
-            self.assertEqual(entry, f"{name}/postcreate.py")
+            self.assertEqual(entry, f"{name}/auto")
             self.assertEqual(network["prefix"], cfg["OVERLAY_SUBNET"])
             self.assertEqual(network["mtu"], int(cfg["OVERLAY_MTU"]))
             for value in (entry, data["name"], network["name"], network["prefix"]):
@@ -56,8 +56,8 @@ exit "$TEST_RC"
                     with self.subTest(profile=profile, compat=compat, rc=rc, defer=defer):
                         env = dict(os.environ, PATH=tmp+":"+os.environ["PATH"], PROFILE=profile,
                                    TEST_RC=str(rc), K8S_BOOTSTRAP_DEFER_RESULT=str(defer))
-                        args = (["bash", ROOT / profile / "postcreate.sh"] if compat else
-                                [ROOT / profile / "postcreate.py"])
+                        args = (["bash", ROOT / profile / "auto.sh"] if compat else
+                                [ROOT / profile / "auto"])
                         r = subprocess.run(args, env=env, cwd=tmp, timeout=8,
                                            text=True, capture_output=True)
                         self.assertEqual(r.returncode, rc, r.stderr)

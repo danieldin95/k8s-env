@@ -27,7 +27,7 @@
 
 ## 实现
 
-入口：`project.postCreate = "ovn/postcreate.py"`。
+入口：`project.postCreate = "ovn/auto"`。
 
 1. 每个成员先在 VM 内安装并启动 OVS、建 `br-int`、确保 OVS `system-id`。
 2. 复用 [k8s 引导函数](../k8s/bootstrap.py) 完成 k8s（kubeadm + Flannel）；本 profile 把基础结果行延后（`K8S_BOOTSTRAP_DEFER_RESULT=1`），最终只输出一行 `automation_RESULT rc=0`。
@@ -38,7 +38,7 @@
 ### 基础 k8s 脚本的两个向后兼容扩展
 
 - `k8s/config.env`：`OVERLAY_SUBNET` / `OVERLAY_MTU` 支持环境变量覆盖，默认值仍是 `10.77.0.0/24` / `1450`；本 profile 用 `10.78.0.0/24`，避免两个 ENV 同时存在时网段重叠。
-- `k8s/postcreate.py`：`K8S_BOOTSTRAP_DEFER_RESULT=1` 时基础 k8s 成功但不打印结果行，由调用方在所有步骤成功后输出一次；未设置时行为不变。
+- `k8s/auto`：`K8S_BOOTSTRAP_DEFER_RESULT=1` 时基础 k8s 成功但不打印结果行，由调用方在所有步骤成功后输出一次；未设置时行为不变。
 
 ### 清单来源与改动
 
@@ -70,7 +70,7 @@
 创建前先按 [Create Env 填写步骤](../README.md#create-env-填写步骤) 准备系统镜像、模板、实例标签、私有网络和仓库密钥。
 
 默认样例是两个实例。扩展到三个实例时，在 Create Env 给一台填写 `master=true`，另两台分别填写
-`worker=true`。三个实例接入 `10.78.0.0/24`，共用 `ovn/postcreate.py`。
+`worker=true`。三个实例接入 `10.78.0.0/24`，共用 `ovn/auto`。
 脚本从 `/etc/polar` 读取角色和平台自动写入的 `nodes=3`，等待三个 Ready 节点和三台 Chassis。
 实例名不影响角色。多 worker 场景目前仅做了离线验证。
 

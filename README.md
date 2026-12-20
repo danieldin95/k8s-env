@@ -121,13 +121,13 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | Guest path | 可留空使用默认路径 |
 | Deploy key | 样例为 `go`，JSON 对应 `project.auth.secretRef` |
 | Automation repo URL | 留空，引导脚本已在项目仓库中 |
-| Post-create commands | k8s 填 `k8s/postcreate.py`，ovn 填 `ovn/postcreate.py`。PostgreSQL 填 `postgresql/postcreate.py` |
+| Post-create commands | k8s 填 `k8s/auto`，ovn 填 `ovn/auto`。PostgreSQL 填 `postgresql/auto` |
 | SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。复用样例前替换两个 k8s 样例中的公钥，PostgreSQL 样例默认不注入登录公钥 |
 
 `project.postCreate` 只填对应的文件路径。首次引导和重新引导时，Polar 都会以初始用户在
 项目目录中为文件添加执行权限并直接运行。入口通过首行 `#!` 指定解释器，客户机需预装
-`/usr/bin/python3` 和 Bash（用于读取 `config.env`）。各目录也保留了兼容入口
-`postcreate.sh`，已有环境切换到新版 OVN 时需将命令改为 `ovn/postcreate.py`。
+`/usr/bin/python3` 和 Bash（用于读取 `config.env`）。各目录也提供 `auto.sh`，可从 Bash 调用。
+已有环境切换到新版代码时，请在重新引导前将命令更新为上表中对应的路径。
 PostgreSQL 会拒绝覆盖已有数据的实例。
 
 提交前核对 **环境名唯一、每台实例有标签、私网已勾选全部实例、网段与命令匹配**。
@@ -289,11 +289,11 @@ flowchart TB
 
 以下实测记录对应当时的代码版本。三个 profile 的 Python 入口尚未在真实 ENV 中验证。
 
-- [Kubernetes 引导](k8s/postcreate.py) 使用 kubeadm、containerd 和 Flannel。
+- [Kubernetes 引导](k8s/auto) 使用 kubeadm、containerd 和 Flannel。
   [公共模块](common/context.py) 解析标签，[网络模块](common/network.py) 选择私网 IP，
   [worker 发现逻辑](k8s/discovery.py) 在私网查找 master。
   版本、镜像源和等待上限见 [基础配置](k8s/config.env)。
-- [ovn 引导](ovn/postcreate.py) 先在 VM 内安装 OVS，再复用基础引导，由 master 应用
+- [ovn 引导](ovn/auto) 先在 VM 内安装 OVS，再复用基础引导，由 master 应用
   [OVN 清单](ovn/manifests/ovn.yaml)。软件源、桥和等待上限见 [OVN 配置](ovn/config.env)。
 - [PostgreSQL 引导](postgresql/bootstrap.py) 在三台 VM 上配置 etcd、Patroni 和 PostgreSQL，
   并检查主备复制。软件源和引导参数见 [PostgreSQL 配置](postgresql/config.env)。

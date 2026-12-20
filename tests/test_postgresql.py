@@ -25,7 +25,7 @@ LABELS = "lightstar.io/cluster-environment=test\nnodes=3\npostgresql=true\nindex
 
 class Profile(unittest.TestCase):
     def test_inputs(self):
-        self.assertEqual(SPEC["project"]["postCreate"], "postgresql/postcreate.py")
+        self.assertEqual(SPEC["project"]["postCreate"], "postgresql/auto")
         conf = dict(line.split("=", 1) for line in (ROOT / "postgresql/config.env").read_text().splitlines()
                     if line and not line.startswith("#"))
         self.assertEqual(conf["OVERLAY_SUBNET"], PREFIX)

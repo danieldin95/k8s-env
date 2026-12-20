@@ -5,8 +5,8 @@
 >
 > **状态：** 2026-12-20 完成 k8s 跨宿主机验证（`b8e10b6`，见 §8.1）。2026-12-19 完成 k8s 同宿主机验证（`3a17824`）与 ovn 验证（`a13a6f3`，之后补写 OpenFlow/br-ex/超时修复）。
 
-当前三个 profile 共用 `common/`，分别填写 `k8s/postcreate.py`、`ovn/postcreate.py`
-或 `postgresql/postcreate.py`。下文历史实测对应所列提交，尚未复跑新的 Python 入口。
+当前三个 profile 共用 `common/`，分别填写 `k8s/auto`、`ovn/auto`
+或 `postgresql/auto`。下文历史实测对应所列提交，尚未复跑新的 Python 入口。
 
 ## 1. 标识（以 k8s 为例）
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | 项目 / 仓库 | `git@github.com:danieldin95/polar-env.git`（原 `k8s-env`） |
 | 自动化脚本目录 | `k8s/`（自定义 `postCreate` 入口，不使用 `.star/auto/`） |
-| 入口 | `project.postCreate = "k8s/postcreate.py"` |
+| 入口 | `project.postCreate = "k8s/auto"` |
 | 默认 ref | `main` |
 | 环境名 | `k8s-dev`（`env.json`；可按批次改名） |
 | 节点 | `node-254`（两个成员均放该节点） |
@@ -49,7 +49,7 @@
 
 ## 3. 入口与超时
 
-- 模式：自定义命令 `k8s/postcreate.py`（平台不运行内置阶段 runner）。
+- 模式：自定义命令 `k8s/auto`（平台不运行内置阶段 runner）。
 - 就绪：脚本退出 0 = bootstrap `post-create done`；成功时每个成员输出唯一 `automation_RESULT rc=0`。
 - 自定义命令没有平台内置超时：所有长步骤（apt、镜像拉取、`kubeadm init/join`）套 `timeout`，脚本设置全局 deadline。
 - 实测预算：master 约 9 分 25 秒、worker 约 7 分 37 秒；等待上限（30 分钟 join / 20 分钟 Ready）留有余量。
@@ -133,7 +133,7 @@
 - 目标：OVS 安装在 VM 内；OVN 控制面/控制器部署在 k8s 上；OVN 不是 k8s CNI，Flannel 继续负责 Pod/Service 网络。
 - 部署方式调研：OpenStack 社区使用 **OpenStack-Helm `ovn` chart**（`openstack/openstack-helm`，本轮基于 2026-12-18 的 commit `4a7bb31`；chart 2026.2.0 / appVersion `v23.3.0`）部署 `ovn-ovsdb-nb/sb`、`ovn-northd`、`ovn-controller`；不是 Kube-OVN / ovn-kubernetes CNI。chart 的 ovn-controller 通过 hostPath 使用宿主机 `/run/openvswitch`，契合「OVS 在 VM 内」。
 - 镜像：`quay.io/airshipit/ovn:ubuntu_noble` 实测为 Ubuntu 24.04 / OVN 24.03.8 / OVS 3.3.9；与 VM 内 Ubuntu 24.04 的 `openvswitch-switch 3.3.9`、`ovn-* 24.03.8` 对齐。254 guest 直连 quay.io 不稳定、`m.daocloud.io` 不镜像 airshipit；本轮用 `quay.nju.edu.cn/airshipit/...`（从 254 与 guest 均可达，已实际拉取 ovn/kubernetes-entrypoint 镜像；ceph-config-helper 已用 ovn 镜像替代）。
-- 文件：`ovn/{postcreate.py,config.env,README.md,manifests/ovn.yaml}`、`env.ovn.json`；样例环境 `ovn-dev`、`10.78.0.0/24`、VNI 10002。
+- 文件：`ovn/{auto,config.env,README.md,manifests/ovn.yaml}`、`env.ovn.json`；样例环境 `ovn-dev`、`10.78.0.0/24`、VNI 10002。
 - 基础 k8s 脚本扩展（向后兼容）：`OVERLAY_SUBNET`/`OVERLAY_MTU` 支持环境变量覆盖；`K8S_BOOTSTRAP_DEFER_RESULT=1` 时延后结果行。
 - 清单改动：镜像源、去掉对 openvswitch Pod 的启动依赖、NB/SB Service 改 headless（Pod FQDN 可解析）、关闭 PVC（emptyDir）、打开 control-plane toleration、使用短 hostname、get-gw-enabled 使用 ovn 镜像、加 `Namespace/openstack`（`OVN_NAMESPACE` 默认 `openstack`）。
 - **验证（2026-12-19 晚，双节点环境）**：创建 14:47:52 UTC、到期 18:47:45 UTC；worker `post-create done` 14:55:18 UTC、master `post-create done` 15:03:01 UTC；两成员各 1 行 `automation_RESULT rc=0`；两节点 Ready；`openstack` 命名空间 NB/SB/northd + 2 个 ovn-controller 全部 1/1 Ready；`ovn-sbctl` 两台 Chassis（master/worker，encap 管理 IP 192.168.236.141 / .178）；VM 内 OVS 3.3.9、`br-int`、`br-ex`。
@@ -149,7 +149,7 @@
 ## 10. postgresql profile（仅离线测试）
 
 - [env.postgresql.json](env.postgresql.json) 启动三个 Ubuntu 24.04 成员，按顺序填写
-  `postgresql=true` 和 `index=1` 至 `index=3`，统一执行 `postgresql/postcreate.py`。
+  `postgresql=true` 和 `index=1` 至 `index=3`，统一执行 `postgresql/auto`。
   私网为 `10.79.0.0/24`，MTU 1450，VNI 示例 10003。脚本校验地址 `.2`、`.3`、`.4`。
 - [引导逻辑](postgresql/bootstrap.py) 直接使用 VM 中的 PostgreSQL 16、Patroni 和 etcd。
   首次签发节点证书依赖隔离私网。三端 etcd 健康、一个主库和两个流复制备库就绪、

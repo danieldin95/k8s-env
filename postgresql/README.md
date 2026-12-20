@@ -18,7 +18,7 @@
 | Name / 模板 | `postgresql-dev` / `u24c4g`（Ubuntu 24.04，4 vCPU、4 GiB、40 GiB） |
 | Node | 样例均为 `node-254`，测试宿主机故障时应分在三台不同宿主机 |
 | Network | 新建专用 `postgresql-net`，`10.79.0.0/24`，MTU 1450，勾选全部三台。VNI 10003 需确认空闲 |
-| Post-create commands | `postgresql/postcreate.py`，三台共用 |
+| Post-create commands | `postgresql/auto`，三台共用 |
 | 超时 | JSON 的 TTL 为 4 小时，引导全局上限 3600 秒。软件源和预算见 [config.env](config.env) |
 
 | 顺序 | 实例 | Labels | 预期私网地址 |

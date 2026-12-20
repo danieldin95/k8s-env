@@ -1,8 +1,8 @@
-# Master kubeadm config template (v1beta4). Rendered by postcreate.py.
-# Placeholders rendered by postcreate.py: MASTER_IP, MASTER_HOSTNAME, K8S_VERSION, IMAGE_REPO,
+# Master kubeadm config template (v1beta4). Rendered by auto.
+# Placeholders rendered by auto: MASTER_IP, MASTER_HOSTNAME, K8S_VERSION, IMAGE_REPO,
 # DNS_IMAGE_REPO, POD_CIDR, SERVICE_CIDR, RESOLV_CONF_LINE. Do not spell placeholders with braces in comments:
 # the renderer replaces every occurrence and rejects any leftover placeholder.
-# RESOLV_CONF_LINE is either empty or a rendered `resolvConf: "/path"` line: postcreate.py sets it
+# RESOLV_CONF_LINE is either empty or a rendered `resolvConf: "/path"` line: auto sets it
 # only when /etc/resolv.conf is a systemd-resolved stub (127.0.0.53), unless
 # KUBELET_RESOLV_CONF in config.env overrides it.
 apiVersion: kubeadm.k8s.io/v1beta4
@@ -36,5 +36,5 @@ apiServer:
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 cgroupDriver: systemd
-# Added by postcreate.py only when needed (systemd-resolved stub is detected):
+# Added by auto only when needed (systemd-resolved stub is detected):
 {{RESOLV_CONF_LINE}}
