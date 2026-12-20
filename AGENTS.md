@@ -1,14 +1,14 @@
 # AGENTS.md
 
 本文件定义本仓库内 coding agent 的全局约束。开始改动前先读 `README.md` 和
-`PROJECT.md`；涉及 OVN 时再读 `k8s-ovn/README.md`。
+`PROJECT.md`；涉及 OVN 时再读 `ovn/README.md`。
 
 ## 仓库边界
 
-- 本仓库提供 PolarStar ENV 的两个 `postCreate` profile：`k8s`（1 master + 1 worker，
-  kubeadm + containerd + Flannel）和 `k8s-ovn`（同一 k8s 集群 + VM 内 OVS + k8s 上独立的
-  OVN 控制面）。
-- `k8s-ovn` 仍由 Flannel 作为唯一 CNI；OVN 不是 CNI，不得在用户未要求时改造集群网络。
+- 本仓库提供 PolarStar ENV 的三个 `postCreate` profile：`k8s`（1 master + 1–15 worker，
+  kubeadm + containerd + Flannel）、`ovn`（同一 k8s 集群 + VM 内 OVS + k8s 上独立的
+  OVN 控制面）及独立的 `postgresql`。
+- `ovn` 仍由 Flannel 作为唯一 CNI；OVN 不是 CNI，不得在用户未要求时改造集群网络。
 - 平台契约（bootstrap、postCreate、结果判定）见 lightstar 仓库的
   `docs/automation/SKILL.md`，总体设计见其 `docs/k8s-env.md`。本仓库只维护 profile
   实现、环境样例和实测记录。
@@ -21,25 +21,26 @@
 
   ```bash
   git diff --check
-  for f in k8s/*.sh k8s/config.env k8s-ovn/*.sh k8s-ovn/config.env; do
+  for f in k8s/*.sh k8s/config.env ovn/*.sh ovn/config.env postgresql/*.sh postgresql/config.env; do
     bash -n "$f" || exit 1
   done
   python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("k8s/k8s_env.py").read_text())'
   python3 -m json.tool env.json >/dev/null
   python3 -m json.tool env.ovn.json >/dev/null
+  python3 -m json.tool env.postgresql.json >/dev/null
   ```
 - 引导脚本保持不依赖 `jq`；`k8s/k8s_env.py` 只使用 Python 标准库。
 - 所有长命令和等待都必须有 `timeout` 或全局 deadline。不要把 join token、CA 私钥、
   云凭据或 `LIGHTSTAR_TOKEN` 写入日志、终端输出、仓库或提交。
 - 修改版本、apt/镜像源、CIDR/MTU/VNI、超时、端口或成员命名时，同步检查
-  `k8s/config.env`、`k8s-ovn/config.env`、kubeadm 模板、Flannel 清单、`env*.json`
+  `k8s/config.env`、`ovn/config.env`、`postgresql/config.env`、kubeadm 模板、Flannel 清单、`env*.json`
   及对应 README/PROJECT 记录。
-- 保持 `k8s-ovn` 对基础 `k8s` profile 的向后兼容；复用基础引导时使用
+- 保持 `ovn` 对基础 `k8s` profile 的向后兼容；复用基础引导时使用
   `K8S_BOOTSTRAP_DEFER_RESULT=1`，保证每个成员成功时只输出唯一一行
   `automation_RESULT rc=0`。
-- `k8s-ovn/manifests/ovn.yaml` 是 OpenStack-Helm `ovn` chart 渲染后的静态快照，部分
+- `ovn/manifests/ovn.yaml` 是 OpenStack-Helm `ovn` chart 渲染后的静态快照，部分
   改动（如 headless Service、Namespace）是在渲染后手工补充的；修改清单时同步检查
-  `manifests/values.yaml` 与 `k8s-ovn/README.md` 中的来源和改动说明。
+  `manifests/values.yaml` 与 `ovn/README.md` 中的来源和改动说明。
 - 只有真实创建 ENV 并拿到对应日志或命令结果后，才能把“已验证/实跑通过”写入文档；
   离线渲染、语法检查或 dry-run 只能标注为静态验证。
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """k8s-env 引导脚本的 Python 助手（只用标准库；Ubuntu 24.04 自带 python3）。
 
-由 k8s/postcreate.sh / host-prep.sh 调用，负责：
+供 Python 引导流程直接导入，同时保留原有 CLI：
   - 从 `ip -4 -o addr show` 里选 overlay 地址、校验 CIDR/IP；
   - worker 发现并校验 master 发布的 join.json（HTTP 拉取 / overlay 子网并发扫描）；
   - 解析 kubeadm token list JSON、节点 Ready/InternalIP；
@@ -32,11 +32,11 @@ DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 JOIN_JSON_MAX_BYTES = 64 * 1024
 
 
-class JoinInfoError(Exception):
+class JoinInfoError(RuntimeError):
     """join.json 不可用 / 不合法的原因；消息不得包含 token 等字段值。"""
 
 
-class ContainerdConfigError(Exception):
+class ContainerdConfigError(RuntimeError):
     pass
 
 
@@ -287,25 +287,52 @@ def cmd_scan_join(args):
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    excluded = set(args.exclude or [])
-    hosts = [str(host) for host in net.hosts() if str(host) not in excluded]
-    if not hosts:
-        return 1
-    if len(hosts) > args.max_hosts:
-        print(
-            "subnet %s has %d candidate hosts (max %d); skipping scan"
-            % (args.subnet, len(hosts), args.max_hosts),
-            file=sys.stderr,
-        )
+    if candidate_count(net, args.exclude) > args.max_hosts:
+        print("too many candidate hosts; skipping scan", file=sys.stderr)
         return 2
+    found = scan_join(net, args.join_port, args.environment, args.port, args.exclude,
+                      args.max_hosts, args.connect_timeout, args.concurrency, args.overall_timeout)
+    if not found:
+        return 1
+    host, data = found
+    try:
+        write_join_file(args.output, data)
+    except OSError as exc:
+        print("cannot write join info: %s" % exc, file=sys.stderr)
+        return 1
+    print(host)
+    return 0
 
-    timeout = max(0.2, float(args.connect_timeout))
-    deadline = time.monotonic() + max(1.0, float(args.overall_timeout))
+
+def candidate_count(net, exclude):
+    # Count without enumerating networks that exceed the discovery limit.
+    special = set() if net.prefixlen >= 31 else {str(net.network_address), str(net.broadcast_address)}
+    excluded = set(exclude or []) - special
+    count = net.num_addresses - len(special)
+    for ip in excluded:
+        try:
+            count -= ipaddress.IPv4Address(ip) in net
+        except ValueError:
+            continue
+    return count
+
+
+def scan_join(net, join_port, environment, port, exclude, max_hosts,
+              connect_timeout, concurrency, overall_timeout):
+    excluded = set(exclude or [])
+    if candidate_count(net, excluded) > max_hosts:
+        return None
+    hosts = [str(host) for host in net.hosts() if str(host) not in excluded]
+    if not hosts or len(hosts) > max_hosts:
+        return None
+
+    timeout = max(0.2, float(connect_timeout))
+    deadline = time.monotonic() + max(1.0, float(overall_timeout))
 
     def probe(host):
         try:
             return host, fetch_join_data(
-                host, args.join_port, args.environment, net, args.port, timeout
+                host, join_port, environment, net, port, timeout
             )
         except Exception:  # 扫描时任何候选失败都只代表“不是 master”
             return None
@@ -322,8 +349,8 @@ def cmd_scan_join(args):
         pending.add(executor.submit(probe, host))
         return True
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as executor:
-        for _ in range(args.concurrency):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as executor:
+        for _ in range(concurrency):
             if not submit_next(executor):
                 break
         while pending:
@@ -345,22 +372,13 @@ def cmd_scan_join(args):
                     break
             if found:
                 break
-            while len(pending) < args.concurrency:
+            while len(pending) < concurrency:
                 if not submit_next(executor):
                     break
         for future in pending:
             future.cancel()
 
-    if not found:
-        return 1
-    host, data = found
-    try:
-        write_join_file(args.output, data)
-    except OSError as exc:
-        print("cannot write join info: %s" % exc, file=sys.stderr)
-        return 1
-    print(host)
-    return 0
+    return found
 
 
 def cmd_join_get(args):
@@ -432,6 +450,12 @@ def cmd_nodes_ready(args):
         print("nodes: unavailable")
         return 1
     expected = [name for name in args.expected.split(",") if name]
+    ready, summary = nodes_ready(items, expected, args.min)
+    print(summary)
+    return 0 if ready else 1
+
+
+def nodes_ready(items, expected, minimum):
     status = {}
     for item in items:
         status[_node_name(item)] = _node_ready(item)
@@ -446,13 +470,9 @@ def cmd_nodes_ready(args):
     for name in status:
         if name not in expected:
             parts.append("%s=%s" % (name, describe(name)))
-    print("ready=%d total=%d expected=%d %s" % (ready_count, len(status), args.min, " ".join(parts)))
-
-    if any(status.get(name) is not True for name in expected):
-        return 1
-    if ready_count < args.min or ready_count != len(status):
-        return 1
-    return 0
+    summary = f"ready={ready_count} total={len(status)} expected={minimum} {' '.join(parts)}"
+    ready = all(status.get(name) for name in expected) and ready_count == len(status) >= minimum
+    return ready, summary
 
 
 def cmd_nodes_verify(args):
@@ -462,9 +482,15 @@ def cmd_nodes_verify(args):
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print("cannot read nodes: %s" % exc)
         return 1
+    good, lines = verify_nodes(items, net, args.master_name, args.master_ip)
+    print("\n".join(lines))
+    return 0 if good else 1
+
+
+def verify_nodes(items, net, master_name, master_ip):
+    lines = []
     if not items:
-        print("no nodes registered")
-        return 1
+        return False, ["no nodes registered"]
     good = True
     for item in items:
         name = _node_name(item)
@@ -480,15 +506,15 @@ def cmd_nodes_verify(args):
                 ok = parse_ipv4(internal) in net
             except ValueError:
                 ok = False
-        if name == args.master_name and internal != args.master_ip:
+        if name == master_name and internal != master_ip:
             ok = False
         if not ok:
             good = False
-        print(
+        lines.append(
             "%s: InternalIP=%s %s"
             % (name, internal if isinstance(internal, str) else "missing", "ok" if ok else "BAD")
         )
-    return 0 if good else 1
+    return good, lines
 
 
 # ---------------------------------------------------------------------------
@@ -519,22 +545,26 @@ def _bootstrap_tokens(text):
 
 def cmd_token_ids(args):
     try:
-        items = _bootstrap_tokens(sys.stdin.read())
+        ids = token_ids(sys.stdin.read())
     except ValueError:
         print("cannot parse kubeadm token list JSON", file=sys.stderr)
         return 1
+    for token_id in ids:
+        print(token_id)
+    return 0
+
+
+def token_ids(text):
+    items = _bootstrap_tokens(text)
     ids = []
     for item in items:
         token = item.get("token") if isinstance(item, dict) else None
         if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
-            print("unexpected token entry in kubeadm token list", file=sys.stderr)
-            return 1
+            raise ValueError("unexpected token entry in kubeadm token list")
         token_id = token.split(".", 1)[0]
         if token_id not in ids:
             ids.append(token_id)
-    for token_id in ids:
-        print(token_id)
-    return 0
+    return ids
 
 
 # ---------------------------------------------------------------------------

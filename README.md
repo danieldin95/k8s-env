@@ -6,8 +6,10 @@
 | 环境 | 部署内容 | 入口和状态 |
 | --- | --- | --- |
 | [k8s](k8s/) | 1 个 master、1–15 个 worker。kubeadm 初始化 Kubernetes，containerd 运行容器，Flannel 提供 Pod 网络 | [env.json](env.json) · 双节点同宿主机和跨宿主机均有实测记录 |
-| [k8s-ovn](k8s-ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
-| postgresql | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，计划一主两备、自动切换，无需安装 Kubernetes | **设计阶段**，暂未提供可执行脚本或 JSON 样例 |
+| [ovn](ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
+| [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 仅离线测试，尚未实机验证 |
+
+[部署拓扑](#部署拓扑) · [准备资源](#create-env-前要准备什么) · [填写 Create Env](#create-env-填写步骤) · [检查就绪](#创建后如何判断就绪)
 
 ## Create Env 前要准备什么
 
@@ -31,12 +33,12 @@
 ### 1. 环境与实例
 
 按目标环境填写一列。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
-短期测试可填 `1`。两个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
+短期测试可填 `1`。三个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
 到期会回收整个 ENV，需要保留的数据请提前备份到环境外。
 
-| 表单项 | k8s | k8s-ovn | postgresql（规划） |
+| 表单项 | k8s | ovn | postgresql |
 | --- | --- | --- | --- |
-| 环境名 | `k8s-dev` | `k8s-ovn-dev` | `postgresql-dev` |
+| 环境名 | `k8s-dev` | `ovn-dev` | `postgresql-dev` |
 | 首个实例名 | `master` | `master` | `pg1` |
 | 追加实例 | `worker` | `worker` | `pg2`、`pg3` |
 | 每台的 Node / Template | `node-254` / `u24c4g` | `node-254` / `u24c4g` | `node-254` / `u24c4g` |
@@ -54,21 +56,21 @@
 | --- | --- | --- | --- | --- |
 | k8s | 1 | `master` | `master=true` | `10.77.0.2` |
 | k8s | 2 | `worker` | `worker=true` | `10.77.0.3` |
-| k8s-ovn | 1 | `master` | `master=true` | `10.78.0.2` |
-| k8s-ovn | 2 | `worker` | `worker=true` | `10.78.0.3` |
-| PostgreSQL（规划） | 1 | `pg1` | `postgresql=true, index=1` | `10.79.0.2` |
-| PostgreSQL（规划） | 2 | `pg2` | `postgresql=true, index=2` | `10.79.0.3` |
-| PostgreSQL（规划） | 3 | `pg3` | `postgresql=true, index=3` | `10.79.0.4` |
+| ovn | 1 | `master` | `master=true` | `10.78.0.2` |
+| ovn | 2 | `worker` | `worker=true` | `10.78.0.3` |
+| PostgreSQL | 1 | `pg1` | `postgresql=true, index=1` | `10.79.0.2` |
+| PostgreSQL | 2 | `pg2` | `postgresql=true, index=2` | `10.79.0.3` |
+| PostgreSQL | 3 | `pg3` | `postgresql=true, index=3` | `10.79.0.4` |
 
 **两个 Kubernetes 环境**都要有且仅有一个 `master=true`，其余实例各填 `worker=true`。
 实例名可以换，引导脚本要求最终主机名（如 `k8s-dev-worker`）只含小写字母、数字和连字符，
 以字母或数字开头和结尾，最多 63 个字符。建议把 master 排第一，worker 默认先到
 `.2` 获取加入信息。加第三台时可命名为 `worker2`，填 `worker=true`，勾选同一私网，预期地址为 `.4`。
-`k8s-ovn` 的 `openstack-network-node=enabled` 和 `openvswitch=enabled` 由脚本给 Kubernetes
+`ovn` 的 `openstack-network-node=enabled` 和 `openvswitch=enabled` 由脚本给 Kubernetes
 节点设置，无需在 PolarStar 填写。
 
-**PostgreSQL 的标签约定仍在设计中。** `postgresql=true` 标识数据库节点，
-`index` 是成员编号，按顺序分别填 1、2、3，不能重复。计划用它生成成员名并核对实际 IP。
+**PostgreSQL** 固定使用三台实例。`postgresql=true` 标识数据库节点，
+`index` 是成员编号，按顺序分别填 1、2、3，不能重复。脚本据此生成成员名并核对实际 IP。
 Patroni 动态选主，任何一台都可能成为主库。不要给数据库节点设置 `master=true` 或 `worker=true`。
 
 使用 JSON 时，在每个 `members[].labels` 中填写字符串键值，例如 `"labels": {"worker": "true"}`。
@@ -82,8 +84,8 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | 环境 | Name | Prefix | MTU | VNI 示例 |
 | --- | --- | --- | --- | --- |
 | k8s | `k8s-net` | `10.77.0.0/24` | 1450 | 10001 |
-| k8s-ovn | `k8s-ovn-net` | `10.78.0.0/24` | 1450 | 10002 |
-| postgresql（规划） | `postgresql-net` | `10.79.0.0/24` | 1450 | 10003 |
+| ovn | `ovn-net` | `10.78.0.0/24` | 1450 | 10002 |
+| postgresql | `postgresql-net` | `10.79.0.0/24` | 1450 | 10003 |
 
 - **VNI** 可留空让平台分配，或在 10000–16383 内指定空闲值。表中数值不保证空闲。
   `node-254` 曾因共享网络占用 10000 报 `segment_conflict`。遇到冲突先核对各目标宿主机的网络。
@@ -100,12 +102,12 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | --- | --- |
 | Kubernetes 节点 | 使用私网 IP 作为节点 InternalIP 和 API 通信地址。worker 访问 master 的 TCP 18080（临时加入信息）和 TCP 6443（API）。API 默认也监听管理网卡，应限制管理网访问 |
 | Pod 与 Service | 两套 Kubernetes 各自使用 Pod 网段 `10.244.0.0/16`、Service 网段 `10.96.0.0/12`。Flannel VXLAN 走节点私网（UDP 8472），私网 MTU 1450 时 Pod MTU 为 1400。无需在表单中另建这两条网络 |
-| k8s-ovn | OVN 位于 `openstack` 命名空间。当前清单按默认路由选择 Geneve 隧道地址，通常走管理网卡。跨宿主机测试 OVN 数据面前要单独确认这些地址互通 |
-| PostgreSQL（规划） | 私网承载 PostgreSQL 连接和复制（TCP 5432）、Patroni API（TCP 8008）、etcd 客户端和成员通信（TCP 2379、2380）。不配置 Pod、Service 网段或 VIP |
+| ovn | OVN 位于 `openstack` 命名空间。当前清单按默认路由选择 Geneve 隧道地址，通常走管理网卡。跨宿主机测试 OVN 数据面前要单独确认这些地址互通 |
+| PostgreSQL | 私网承载 PostgreSQL 连接和复制（TCP 5432）、Patroni API（TCP 8008）、etcd 客户端和成员通信（TCP 2379、2380）。仅引导时 pg2、pg3 访问 pg1 的 TCP 18081 申请证书。不配置 Pod、Service 网段或 VIP |
 
-如需修改私网前缀或 MTU，同步检查 [k8s/config.env](k8s/config.env) 或
-[k8s-ovn/config.env](k8s-ovn/config.env) 中的 `OVERLAY_SUBNET`、`OVERLAY_MTU`。
-私网、管理网、Pod 和 Service 网段应彼此错开。修改 MTU 或 Pod 网段时，还要同步
+如需修改私网前缀或 MTU，同步检查 [k8s/config.env](k8s/config.env)、
+[ovn/config.env](ovn/config.env) 或 [postgresql/config.env](postgresql/config.env) 中的 `OVERLAY_SUBNET`、`OVERLAY_MTU`。
+私网、管理网、Pod 和 Service 网段应彼此错开。Kubernetes 修改 MTU 或 Pod 网段时，还要同步
 [Flannel 清单](k8s/flannel.yaml) 的 `Backend.MTU` 或 `Network`。
 
 ### 4. 项目、密钥与 Post-create commands
@@ -119,8 +121,14 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 | Guest path | 可留空使用默认路径 |
 | Deploy key | 样例为 `go`，JSON 对应 `project.auth.secretRef` |
 | Automation repo URL | 留空，引导脚本已在项目仓库中 |
-| Post-create commands | k8s 填 `bash k8s/postcreate.sh`，k8s-ovn 填 `bash k8s-ovn/postcreate.sh`。PostgreSQL 尚无可用入口 |
-| SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。复用样例前替换其中的示例公钥 |
+| Post-create commands | k8s 填 `k8s/postcreate.py`，ovn 填 `ovn/postcreate.py`。PostgreSQL 填 `postgresql/postcreate.py` |
+| SSH public keys | 需要登录时填公钥，对应 JSON 的 `sshKeys`。复用样例前替换两个 k8s 样例中的公钥，PostgreSQL 样例默认不注入登录公钥 |
+
+`project.postCreate` 只填对应的文件路径。首次引导和重新引导时，Polar 都会以初始用户在
+项目目录中为文件添加执行权限并直接运行。入口通过首行 `#!` 指定解释器，客户机需预装
+`/usr/bin/python3` 和 Bash（用于读取 `config.env`）。各目录也保留了兼容入口
+`postcreate.sh`，已有环境切换到新版 OVN 时需将命令改为 `ovn/postcreate.py`。
+PostgreSQL 会拒绝覆盖已有数据的实例。
 
 提交前核对 **环境名唯一、每台实例有标签、私网已勾选全部实例、网段与命令匹配**。
 若要用 JSON 创建，复制对应样例并按上表修改。注意样例在顶层和 `members[]` 都指定了
@@ -128,11 +136,10 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 
 ## 创建后如何判断就绪
 
-以下检查适用于已提供脚本的 `k8s` 和 `k8s-ovn`。
-
 PolarStar 的 `ready` 表示 VM 已启动。逐台查看 bootstrap 日志，确认每台均有
 `stage=post-create state=done`，且仅出现一次 `automation_RESULT rc=0`。
-失败时查看 `/var/log/star-bootstrap.log`、`~/k8s-env-logs/` 和 OVN 环境的 `~/k8s-ovn-logs/`。
+失败时先查看 `/var/log/star-bootstrap.log`。PostgreSQL 安装日志在 `/var/log/polar-postgresql.log`。
+Kubernetes 诊断目录为 `~/k8s-env-logs/` 和 OVN 环境的 `~/ovn-logs/`。
 
 在 VM 内检查平台下发的标签、私网地址和默认路由。
 
@@ -142,27 +149,36 @@ ip -4 -o addr show
 ip -4 route show default
 ```
 
-例如 `k8s-ovn-dev` 的第二台实例应看到以下内容。
+例如 `ovn-dev` 的第二台实例应看到以下内容。
 
 ```ini
-lightstar.io/cluster-environment=k8s-ovn-dev
+lightstar.io/cluster-environment=ovn-dev
 nodes=2
 worker=true
 ```
 
-脚本读取本机标签，`nodes` 包含 master。若文件缺失、两个角色同时启用或实例数超出 2–16，
-脚本会在安装前退出。平台会在引导前生成 `/etc/polar`，该文件可被所有本地用户读取。
+Kubernetes 的 `nodes` 包含 master，有效范围为 2–16。PostgreSQL 要求 `nodes=3`。
+平台会在引导前生成 `/etc/polar`，该文件可被所有本地用户读取。
 不要在标签、命令或提交到仓库的样例里放密码、私钥或令牌。
 
-在 master 上查看集群。所有实例应为 Ready，InternalIP 应与上表的私网地址一致。
+**Kubernetes** 在 master 上查看集群。所有实例应为 Ready，InternalIP 应与上表的私网地址一致。
 
 ```bash
 kubectl --request-timeout=15s get nodes -o wide
 kubectl --request-timeout=15s -n kube-system get pods -o wide
 ```
 
-`k8s-ovn` 还需确认 `openstack` 中的 OVN Pod 就绪、Chassis 数量等于实例总数。
-详见 [OVN 验证步骤](k8s-ovn/README.md#使用)。测试完成后删除整个 ENV 或等待 TTL 回收。
+`ovn` 还需确认 `openstack` 中的 OVN Pod 就绪、Chassis 数量等于实例总数。
+详见 [OVN 验证步骤](ovn/README.md#使用)。
+
+**PostgreSQL** 在任意成员上运行以下命令，检查一台 Leader 和两台 Replica。
+
+```bash
+sudo -n -u postgres timeout 20 patronictl -c /etc/polar-postgresql/patroni.yml list
+```
+
+引导还会检查三个 etcd 端点、主库的两条流复制连接和两台备库对探测数据的回放。
+详见 [PostgreSQL 使用说明](postgresql/README.md)。测试结束后删除整个 ENV 或等待 TTL 回收。
 
 ## 使用 JSON 样例创建
 
@@ -180,18 +196,108 @@ python3 "$runner" run env.json --timeout 4200
 # Kubernetes + OVS + OVN
 python3 "$runner" run env.ovn.json --timeout 10800
 
+# PostgreSQL + Patroni + etcd
+python3 "$runner" run env.postgresql.json --timeout 4200
+
 # 重新跟踪已有环境，按实际名称替换
 python3 "$runner" follow k8s-dev --timeout 4200
 ```
 
+## 部署拓扑
+
+图中方框表示 VM 或工作负载，地址为 ENV 私网地址。三个样例都把 VM 放在 `node-254`。
+跨宿主机部署时修改各实例的 Node，PolarStar 负责连接宿主机之间的 VXLAN。
+
+### k8s
+
+```mermaid
+flowchart TB
+    subgraph M["master VM · 10.77.0.2 · master=true"]
+        API["kube-apiserver :6443"]
+        CP["scheduler · controller-manager"] --> API
+        API --> KV["etcd"]
+        K1["kubelet · containerd · kube-proxy"]
+        F1["Flannel · Pod 网络"]
+    end
+    subgraph W["worker VM · 10.77.0.3 · worker=true"]
+        K2["kubelet · containerd · kube-proxy"]
+        F2["Flannel · Pod 网络"]
+    end
+    K1 --> API
+    K2 -->|"私网访问 API"| API
+    F1 <-->|"Flannel VXLAN 经 10.77.0.0/24"| F2
+```
+
+master 用 kubeadm 初始化单控制面。worker 先从 master 的私网 TCP 18080 取得加入信息，再连接 API。
+每加一个 worker，重复右侧 VM 的部署。增加 worker 不增加控制面副本。
+
+### ovn
+
+```mermaid
+flowchart TB
+    subgraph K["Kubernetes · openstack 命名空间"]
+        NB["NB 数据库 × 1"] --> N["ovn-northd × 1"] --> SB["SB 数据库 × 1"]
+        SB <-->|"TCP 6642"| C1["ovn-controller Pod · master"]
+        SB <-->|"TCP 6642"| C2["ovn-controller Pod · worker"]
+    end
+    subgraph M["master VM · 10.78.0.2"]
+        O1["OVS · br-int / br-ex"]
+        F1["Flannel"]
+    end
+    subgraph W["worker VM · 10.78.0.3"]
+        O2["OVS · br-int / br-ex"]
+        F2["Flannel"]
+    end
+    C1 -->|"/run/openvswitch"| O1
+    C2 -->|"/run/openvswitch"| O2
+    F1 <-->|"Pod 网络 · 私网 VXLAN"| F2
+    O1 <-.->|"OVN Geneve · 默认路由网卡"| O2
+```
+
+本图省略与 k8s 相同的控制面。NB、SB 和 northd 由 Kubernetes 调度，位置不固定。
+DaemonSet 在每台 VM 上运行一个 controller Pod，通过挂载的本地套接字控制该 VM 的 OVS。
+虚线表示配置 OVN 逻辑网络后可使用的数据路径。当前引导只注册 Chassis，`br-ex` 为空桥，
+不创建逻辑交换机或端口。Pod 流量仍使用 Flannel。
+
+### postgresql
+
+```mermaid
+flowchart TB
+    subgraph P1["pg1 VM · 10.79.0.2"]
+        A["Patroni"] --> DB1["PostgreSQL · 主库示例"]
+        A --> E1["etcd 1"]
+    end
+    subgraph P2["pg2 VM · 10.79.0.3"]
+        B["Patroni"] --> DB2["PostgreSQL · 备库"]
+        B --> E2["etcd 2"]
+    end
+    subgraph P3["pg3 VM · 10.79.0.4"]
+        C["Patroni"] --> DB3["PostgreSQL · 备库"]
+        C --> E3["etcd 3"]
+    end
+    DB1 -->|"WAL"| DB2
+    DB1 -->|"WAL"| DB3
+    E1 <--> E2
+    E2 <--> E3
+    E3 <--> E1
+```
+
+三台 VM 各用 systemd 运行 etcd 和 Patroni，Patroni 管理本机 PostgreSQL。
+每个 Patroni 都配置了全部三个 etcd 端点。图示以 pg1 为主库，实际主库由选举决定。
+
 ## 实现与实测记录
 
-- [Kubernetes 引导](k8s/postcreate.sh) 使用 kubeadm、containerd 和 Flannel。
-  [公共函数](k8s/lib.sh) 解析标签，[Python 助手](k8s/k8s_env.py) 选择私网 IP 并发现 master。
+以下实测记录对应当时的代码版本。三个 profile 的 Python 入口尚未在真实 ENV 中验证。
+
+- [Kubernetes 引导](k8s/postcreate.py) 使用 kubeadm、containerd 和 Flannel。
+  [公共模块](common/context.py) 解析标签，[网络模块](common/network.py) 选择私网 IP，
+  [worker 发现逻辑](k8s/discovery.py) 在私网查找 master。
   版本、镜像源和等待上限见 [基础配置](k8s/config.env)。
-- [k8s-ovn 引导](k8s-ovn/postcreate.sh) 先在 VM 内安装 OVS，再复用基础引导，由 master 应用
-  [OVN 清单](k8s-ovn/manifests/ovn.yaml)。软件源、桥和等待上限见 [OVN 配置](k8s-ovn/config.env)。
-- 2026-12-19 在 `node-254` 完成双节点 k8s 和 k8s-ovn 测试。2026-12-20 在
+- [ovn 引导](ovn/postcreate.py) 先在 VM 内安装 OVS，再复用基础引导，由 master 应用
+  [OVN 清单](ovn/manifests/ovn.yaml)。软件源、桥和等待上限见 [OVN 配置](ovn/config.env)。
+- [PostgreSQL 引导](postgresql/bootstrap.py) 在三台 VM 上配置 etcd、Patroni 和 PostgreSQL，
+  并检查主备复制。软件源和引导参数见 [PostgreSQL 配置](postgresql/config.env)。
+- 2026-12-19 在 `node-254` 完成双节点 k8s 和 ovn 测试。2026-12-20 在
   `node-254` 和 `node-250` 完成双节点 k8s 测试，跨宿主机 Pod、DNS、Service 访问通过。
   多 worker 仅做过离线模拟。对应代码版本、现场处理、已知限制和复跑条件见 [PROJECT.md](PROJECT.md)。
 - 平台契约见 LightStar 仓库的 `docs/automation/SKILL.md`、`docs/automation/polarstar-env/SKILL.md`
@@ -200,8 +306,7 @@ python3 "$runner" follow k8s-dev --timeout 4200
 ## 待验证事项
 
 - 限制管理网卡对 API 端口 6443 的访问，检查节点重启恢复和 TTL 到期回收。
-- 使用修复后的脚本复跑 k8s-ovn 全自动引导，确认 apt 下载、OpenFlow 协商和 `br-ex`。
+- 使用修复后的脚本复跑 ovn 全自动引导，确认 apt 下载、OpenFlow 协商和 `br-ex`。
   当前 OVN 数据库使用 `emptyDir`，需要长期保存配置时应另配持久卷。
 - 待平台下发完整成员拓扑后，用明确的成员地址替代 worker 查找 master 时的网段扫描。
-- PostgreSQL 需要实现引导和凭据分发，再检查 etcd 多数派、主库写入、两台备库回放、
-  故障切换与旧主库重新加入。
+- 在真实 ENV 中验证 PostgreSQL 首次引导、主备回放、故障切换与旧主库重新加入。

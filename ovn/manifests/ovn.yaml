@@ -1,7 +1,7 @@
 # OpenStack-Helm OVN chart 渲染结果（kubectl apply）
 # 来源: github.com/openstack/openstack-helm  ovn chart 2026.2.0（commit 4a7bb31，appVersion v23.3.0）
 # 渲染: helm 3.16.3, `helm template ovn . --namespace openstack -f values.yaml`
-# 本文件相对上游 chart 的改动（见 k8s-ovn/README.md）：
+# 本文件相对上游 chart 的改动（见 ovn/README.md）：
 #   - 镜像指向 quay.nju.edu.cn/airshipit（quay.io 在 254 guest 不可稳定访问；m.daocloud.io 不镜像 airshipit）
 #   - OVS 由 VM 内 apt 安装，移除了 ovn-controller 对 openvswitch Pod DaemonSet 的等待
 #   - NB/SB 改为 headless Service，匹配 chart 使用的 StatefulSet Pod FQDN
