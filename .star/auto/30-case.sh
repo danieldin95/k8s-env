@@ -57,12 +57,13 @@ Create Env 公共设置
   成员  harbor1  harbor=true, index=1  10.81.0.2
   在 VM 内检查组件状态和 library/polar-probe 镜像，见 harbor/README.md。
 
-6. Ceph  ·  3 MON + 3 MGR + 3 文件型 OSD  ·  env.ceph.json
+6. Ceph  ·  3 MON + 3 MGR + 3 独立数据盘 OSD  ·  env.ceph.json
   Post-create commands  ceph/auto
   私网  ceph-net  10.82.0.0/24  VNI 10006
   成员  ceph1  ceph=true, index=1  10.82.0.2
         ceph2  ceph=true, index=2  10.82.0.3
         ceph3  ceph=true, index=3  10.82.0.4
+  每台实例在系统盘外添加一块 8 GiB 空白数据盘，要求管理面和节点支持多盘。
   在任一成员运行 sudo -n timeout 20 ceph -s 检查集群，见 ceph/README.md。
 
 完整配置、部署拓扑和验证步骤见 README.md 和各目录的 README.md。

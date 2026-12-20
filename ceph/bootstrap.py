@@ -1,6 +1,7 @@
-"""Three native Ceph MON/MGR/OSD members. Only create regular-file BlueStore OSDs."""
+"""Three native Ceph MON/MGR/OSD members. Use the first blank PolarStar data disk on each VM."""
 import json
 from pathlib import Path
+import re
 import secrets
 import shutil
 import sys
@@ -15,13 +16,52 @@ from common.runtime import entry, log
 CONF = Path("/etc/ceph")
 DATA = Path("/var/lib/ceph")
 POOL = "polar"
+SERIAL = "polar-data-1"
+DISK = Path("/dev/disk/by-id") / f"virtio-{SERIAL}"
+RULE = Path("/etc/udev/rules.d/99-polar-ceph.rules")
+
+
+def data_disk(devices, target, minimum):
+    # A whole disk with children may contain partitions, LVM or an encrypted root.
+    matches = [d for d in devices if d.get("serial") == SERIAL]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one {SERIAL} disk, check Create Env data disks")
+    disk = matches[0]
+    if (not re.fullmatch(r"vd[a-z]+", target) or disk["name"] != target
+            or disk["type"] != "disk" or disk["ro"] or disk.get("children")
+            or disk["fstype"] or disk["pttype"] or any(disk["mountpoints"] or [])):
+        raise RuntimeError("OSD requires an unused writable whole virtio data disk")
+    if disk["size"] < minimum * 2**30:
+        raise RuntimeError(f"OSD data disk must be at least {minimum} GiB")
+    return disk["size"]
+
+
+def check_disk(rt, minimum):
+    rt.run("udevadm", "settle", "--timeout=15")
+    devices = json.loads(rt.run("lsblk", "--json", "--bytes", "--output",
+                                "NAME,TYPE,SERIAL,SIZE,RO,FSTYPE,PTTYPE,MOUNTPOINTS"))
+    target = DISK.resolve()
+    size = data_disk(devices["blockdevices"], target.name, minimum)
+    if not target.is_block_device() or target.parent != Path("/dev"):
+        raise RuntimeError(f"expected a block device at {DISK}")
+    if any((Path("/sys/class/block") / target.name / "holders").iterdir()):
+        raise RuntimeError("OSD disk in use")
+    return target, size
+
+
+def verify_blank(rt, target, size):
+    # A previous raw OSD or other unformatted data can be invisible to lsblk.
+    # Refuse anything other than a new zero-filled disk. Never wipe a disk.
+    if not rt.ok("cmp", "-s", "-n", size, target, "/dev/zero", timeout=300):
+        raise RuntimeError("OSD disk is not blank or could not be verified")
+    log(f"verified blank data disk {DISK} ({target}, {size} bytes)")
 
 
 def addresses(ips):
     return [f"[v2:{ip}:3300,v1:{ip}:6789]" for ip in ips]
 
 
-def config(fsid, ips, prefix, size):
+def config(fsid, ips, prefix):
     return f"""[global]
 fsid = {uuid.UUID(fsid)}
 mon initial members = ceph1,ceph2,ceph3
@@ -41,9 +81,7 @@ osd crush chooseleaf type = 1
 [osd]
 osd objectstore = bluestore
 osd memory target = 1073741824
-bluestore block create = true
-bluestore block size = {size * 2**30}
-bluestore block preallocate file = true
+bluestore block create = false
 """
 
 
@@ -66,8 +104,8 @@ def directory(role, name):
     return path
 
 
-def monitor(rt, node, cfg, size, keys):
-    write(CONF/"ceph.conf", config(keys["fsid"], node.ips, cfg["OVERLAY_SUBNET"], size),
+def monitor(rt, node, cfg, keys):
+    write(CONF/"ceph.conf", config(keys["fsid"], node.ips, cfg["OVERLAY_SUBNET"]),
           mode=0o644)
     write(CONF/"ceph.client.admin.keyring", keys["admin"])
     path = directory("mon", node.name)
@@ -97,21 +135,31 @@ def manager(rt, name):
     rt.service("enable", "--now", f"ceph-mgr@{name}", timeout=90)
 
 
-def osd(rt, size):
-    if shutil.disk_usage(DATA).free < (size + 6) * 2**30:
-        raise RuntimeError("insufficient free space for OSD and system reserve")
+def osd(rt, minimum, expected):
+    # Enrollment can take minutes. Recheck the device before provisioning.
+    target, size = check_disk(rt, minimum)
+    if (target, size) != expected:
+        raise RuntimeError("OSD disk changed during bootstrap")
+    verify_blank(rt, target, size)
+    # Reapply permissions on reboot, even if kernel device names change.
+    write(RULE, 'SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="vd*", '
+          f'ENV{{ID_SERIAL}}=="{SERIAL}", OWNER="ceph", GROUP="ceph", MODE="0600"\n',
+          mode=0o644)
+    rt.run("udevadm", "control", "--reload-rules")
+    rt.run("udevadm", "trigger", "--settle", "--action=change", target)
+    rt.run("runuser", "-u", "ceph", "--", "test", "-w", DISK)
     device = str(uuid.uuid4())
     key = rt.run("ceph-authtool", "--gen-print-key", sensitive=True)
     index = str(int(rt.run("ceph", "osd", "new", device, "-i", "-",
                            data=json.dumps({"cephx_secret": key}).encode(), sensitive=True)))
     path = directory("osd", index)
     write(path/"keyring", f"[osd.{index}]\n\tkey = {key}\n", "ceph")
-    # A fresh directory and no bluestore_block_path keep all writes inside the VM.
+    block = path / "block"
+    block.symlink_to(DISK)
     rt.run("runuser", "-u", "ceph", "--", "ceph-osd", "-i", index, "--mkfs",
            "--osd-uuid", device, timeout=300, sensitive=True)
-    block = path/"block"
-    if block.is_symlink() or not block.is_file() or block.stat().st_size != size * 2**30:
-        raise RuntimeError("unexpected BlueStore backing file")
+    if not block.is_symlink() or block.resolve(strict=True) != target or not block.is_block_device():
+        raise RuntimeError("unexpected BlueStore device")
     rt.service("enable", "--now", f"ceph-osd@{index}", timeout=90)
 
 
@@ -158,11 +206,12 @@ def verify(rt, node, status):
 
 
 def main():
-    rt, node, cfg = prepare("ceph", [DATA, CONF],
-                            ["ceph-mon", "ceph-mgr", "ceph-osd", "ceph-common"])
-    size = number(cfg, "OSD_SIZE_GIB", 5, 1024)
+    rt, node, cfg = prepare("ceph", [DATA, CONF, RULE],
+                            ["ceph-mon", "ceph-mgr", "ceph-osd", "ceph-common", "diffutils"])
+    minimum = number(cfg, "OSD_MIN_SIZE_GIB", 5, 16384)
+    expected = check_disk(rt, minimum)
     keys = distribute(rt, node, cfg, lambda: generate(rt))
-    monitor(rt, node, cfg, size, keys)
+    monitor(rt, node, cfg, keys)
 
     def status():
         return json.loads(rt.run("ceph", "status", "-f", "json", timeout=15))
@@ -171,7 +220,7 @@ def main():
     if node.index == 1:
         rt.run("ceph", "config", "set", "mon", "auth_allow_insecure_global_id_reclaim", "false")
     manager(rt, node.name)
-    osd(rt, size)
+    osd(rt, minimum, expected)
     verify(rt, node, status)
 
 

@@ -10,7 +10,7 @@
 | [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 254 已实测复制及主库停服切换 |
 | [Redis](redis/README.md) | 1 主 2 从，每台运行 Sentinel | [env.redis.json](env.redis.json) · 254 已实测复制及 Sentinel 切换 |
 | [Harbor](harbor/README.md) | 单机 Docker Compose、HTTPS 镜像仓库 | [env.harbor.json](env.harbor.json) · 254 已实测登录、推送和拉取 |
-| [Ceph](ceph/README.md) | 3 MON、3 MGR、3 文件型 BlueStore OSD | [env.ceph.json](env.ceph.json) · 254 已实测 RBD、降级读写和恢复 |
+| [Ceph](ceph/README.md) | 3 MON、3 MGR、3 独立数据盘 BlueStore OSD | [env.ceph.json](env.ceph.json) · 多盘版待实机验证 |
 
 [部署拓扑](#部署拓扑) · [准备资源](#create-env-前要准备什么) · [填写 Create Env](#create-env-填写步骤) · [检查就绪](#创建后如何判断就绪)
 
@@ -70,6 +70,11 @@ bash .star/auto/30-case.sh
 | `redis-dev` | redis1、redis2、redis3 | `redis=true` | `redis-net` · `10.80.0.0/24` | 10004 | `redis/auto` |
 | `harbor-dev` | harbor1 | `harbor=true` | `harbor-net` · `10.81.0.0/24` | 10005 | `harbor/auto` |
 | `ceph-dev` | ceph1、ceph2、ceph3 | `ceph=true` | `ceph-net` · `10.82.0.0/24` | 10006 | `ceph/auto` |
+
+**Ceph 每台还需一块空白数据盘。** 在每台实例的标签下点击「添加数据盘」，保留默认
+8 GiB。JSON 通过顶层 `dataDisks` 给三台实例分别建盘。请先升级 PolarStar 管理面与节点，
+确认节点已上报 `environment-data-disks`。缺少数据盘时 Ceph 引导会停止。
+详见 [Ceph 磁盘要求](ceph/README.md)。
 
 同宿主机适合功能测试。要测试 PostgreSQL 在任意一台宿主机故障后仍能保持多数派，应把三台 VM 分别放到三台独立宿主机。
 
@@ -166,7 +171,7 @@ PostgreSQL、Redis、Harbor、Ceph 要求全新 VM。日常重启使用各自的
 
 ## 创建后如何判断就绪
 
-PolarStar 的 `ready` 表示 VM 已启动。填写部署入口后，逐台查看 bootstrap 日志，确认每台均有
+填写部署入口后，逐台查看 bootstrap 日志，确认每台均有
 `stage=post-create state=done`，且仅出现一次 `automation_RESULT rc=0`。
 失败时先查看 `/var/log/star-bootstrap.log`。PostgreSQL 安装日志在 `/var/log/polar-postgresql.log`。
 Kubernetes 诊断目录为 `~/k8s-env-logs/` 和 OVN 环境的 `~/ovn-logs/`。
@@ -358,7 +363,7 @@ flowchart TB
   异步复制。三个 Sentinel 监控 `polar` 组，切换后客户端需重新发现主库。
 - **Harbor** 的单台 VM 运行 Docker Compose。客户端通过 HTTPS 访问私网的 nginx，
   由 nginx 转发给 UI、API 和镜像仓库。数据目录随 VM 回收。
-- **Ceph** 每台 VM 各运行一个 MON、一个 MGR 和一个文件型 OSD。一个 MGR 活跃，两个备用。
+- **Ceph** 每台 VM 各运行一个 MON、一个 MGR 和一个使用独立虚拟数据盘的 OSD。一个 MGR 活跃，两个备用。
   `polar` 池按 VM 分布三份数据。同一宿主机上的三台 VM 无法承受该宿主机整体故障。
 
 ## 实现与实测记录
@@ -374,7 +379,7 @@ flowchart TB
 - [PostgreSQL 引导](postgresql/bootstrap.py) 在三台 VM 上配置 etcd、Patroni 和 PostgreSQL，
   并检查主备复制。软件源和引导参数见 [PostgreSQL 配置](postgresql/config.env)。
 - 2026-12-21 在 `node-254` 分别验证了 [Redis](redis/bootstrap.py)、
-  [Harbor](harbor/bootstrap.py) 和 [Ceph](ceph/bootstrap.py)。七台 VM 均完成自动引导。
+  [Harbor](harbor/bootstrap.py) 和旧版文件型 OSD 的 Ceph。七台 VM 均完成自动引导。
   各轮任务、故障切换和恢复记录见 [PROJECT.md 第 11 节](PROJECT.md#11-redisharborceph2026-12-21utc8)。
 - 2026-12-19 在 `node-254` 完成双节点 k8s 和 ovn 测试。2026-12-20 在
   `node-254` 和 `node-250` 完成双节点 k8s 测试，跨宿主机 Pod、DNS、Service 访问通过。

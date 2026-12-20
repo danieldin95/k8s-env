@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from ceph import bootstrap as ceph
 from common.context import ENV_LABEL
 from common.guest import topology
+from common.launch import settings
 from common.peers import distribute, identity, receive
 from common.runtime import Runtime
 from harbor import bootstrap as harbor
@@ -104,11 +105,60 @@ class Services(unittest.TestCase):
         quorum = "OK 2 usable Sentinels."
         self.assertFalse(redis.ready(cli, ips))
 
+    def test_ceph_disk(self):
+        spec = json.loads((ROOT / "env.ceph.json").read_text())
+        minimum = int(settings("ceph")["OSD_MIN_SIZE_GIB"])
+        for vm in spec["members"]:
+            disk, = vm.get("dataDisks", spec["dataDisks"])
+            self.assertGreaterEqual(disk["sizeGiB"], minimum)
+        root = dict(name="vda", serial=None, type="disk", children=[{"mountpoints": ["/"]}])
+        data = dict(name="vdb", serial="polar-data-1", type="disk", size=8 * 2**30,
+                    ro=False, mountpoints=[None], fstype=None, pttype=None)
+        self.assertEqual(ceph.data_disk([root, data], "vdb", 8), data["size"])
+        for bad in ([], [root], [data, data], [dict(data, type="part")], [dict(data, ro=True)],
+                    [dict(data, size=2**30)], [dict(data, mountpoints=["/"])],
+                    [dict(data, fstype="ceph_bluestore")], [dict(data, pttype="gpt")],
+                    [dict(data, children=[{"name": "vdb1"}])], [dict(data, serial="other")]):
+            with self.subTest(devices=bad), self.assertRaises(RuntimeError):
+                ceph.data_disk(bad, "vdb", 8)
+        with self.assertRaises(RuntimeError):
+            ceph.data_disk([root, data], "vda", 8)
+
+    def test_ceph_disk_must_be_blank_before_mkfs(self):
+        rt = Mock()
+        expected = Path("/dev/vdb"), 8 * 2**30
+        rt.ok.return_value = False
+        with patch.object(ceph, "check_disk", return_value=expected), self.assertRaises(RuntimeError):
+            ceph.osd(rt, 8, expected)
+        rt.ok.assert_called_once_with("cmp", "-s", "-n", expected[1], expected[0],
+                                      "/dev/zero", timeout=300)
+        rt.run.assert_not_called()
+
+    def test_ceph_osd_uses_stable_block_link(self):
+        rt = Mock()
+        rt.run.side_effect = lambda *args, **kwargs: "2" if args[0] == "ceph" else "test"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            path = path.resolve()
+            target = path / "vdb"
+            target.touch()
+            alias = path / "virtio-polar-data-1"
+            alias.symlink_to(target)
+            expected = target, 8 * 2**30
+            with patch.object(ceph, "DISK", alias), patch.object(ceph, "write"), \
+                    patch.object(ceph, "directory", return_value=path), \
+                    patch.object(ceph, "check_disk", return_value=expected), \
+                    patch.object(Path, "is_block_device", return_value=True):
+                ceph.osd(rt, 8, expected)
+            self.assertEqual((path / "block").readlink(), alias)
+            rt.service.assert_called_once_with("enable", "--now", "ceph-osd@2", timeout=90)
+
     def test_ceph(self):
         cfg = ceph.config("a5619352-4960-4384-beae-ccc8aaca8e0f", member("ceph").ips,
-                          "10.80.0.0/24", 8)
+                          "10.80.0.0/24")
         self.assertNotIn("/dev/", cfg)
-        self.assertIn("bluestore block size = 8589934592", cfg)
+        self.assertIn("bluestore block create = false", cfg)
+        self.assertNotIn("bluestore block size", cfg)
         self.assertIn("osd pool default size = 3", cfg)
         state = dict(quorum_names=["ceph3", "ceph1", "ceph2"],
                      mgrmap=dict(available=True, standbys=[{}, {}]),
