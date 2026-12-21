@@ -5,7 +5,7 @@
 >
 > **实测索引**　K8s 见第 8 节，OVN 见第 9 节，PostgreSQL 见第 10 节，Redis、Harbor、Ceph 见第 11 节。
 
-六个 profile 共用 `common/`。按样例的 `project.postCreate` 指定入口。
+七个 profile 共用 `common/`。按样例的 `project.postCreate` 指定入口。
 历史实测对应所列提交，K8s 和 OVN 的 Python 入口尚未复跑。
 
 ## 1. 标识（以 k8s 为例）
@@ -50,7 +50,7 @@
 ## 3. 入口与超时
 
 未配置独立自动化仓库且 `project.postCreate` 留空时，内置 runner 执行
-[`.star/auto/30-case.sh`](.star/auto/30-case.sh)，将六个 profile 的使用说明写入
+[`.star/auto/30-case.sh`](.star/auto/30-case.sh)，将七个 profile 的使用说明写入
 引导日志和默认的 `~/star-auto.log`。结果行由 runner 输出，仅表示说明脚本的执行结果。
 此模式不部署集群。下文的就绪判据适用于显式填写部署入口的环境。
 
@@ -222,7 +222,14 @@
   恢复 osd.0 后 33 个 PG 全部 active+clean，三端 `HEALTH_OK`，读回新值后删除探测对象。
   未模拟宿主机宕机或磁盘损坏。
 
-## 12. 维护
+## 12. VM 开发机（待实机验证）
+
+[env.vm.json](env.vm.json) 在 `node-254` 使用 `u24c4g-1`，单成员 `vm1`，标签
+`vm=true`，TTL 4 小时。只用管理网，沿用模板的 apt 源。`vm/auto` 总预算 1800 秒，
+更新 apt 索引和安装软件分别限时 300 秒、1200 秒。登录用户在 `~/src` 下完成编译和
+虚拟环境检查。日志及复查方法见 [VM 开发机说明](vm/README.md)。
+
+## 13. 维护
 
 - 维护者：daniel
 - 最近验证在 2026-12-21 的 node-254 上进行，各环境的提交、范围和现场处理见第 8 至 11 节。

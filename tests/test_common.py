@@ -17,7 +17,7 @@ from common.network import overlay_ip
 from k8s.context import config
 
 SAMPLES = {"k8s": "env.json", **{name: f"env.{name}.json"
-                                for name in ("ovn", "postgresql", "redis", "harbor", "ceph")}}
+                                for name in ("ovn", "postgresql", "redis", "harbor", "ceph", "vm")}}
 
 
 class Common(unittest.TestCase):
@@ -26,12 +26,19 @@ class Common(unittest.TestCase):
         for name, sample in SAMPLES.items():
             data = json.loads((ROOT / sample).read_text())
             cfg = settings(name)
-            network = data["networks"][0]
             entry = data["project"]["postCreate"]
             self.assertEqual(entry, f"{name}/auto")
-            self.assertEqual(network["prefix"], cfg["OVERLAY_SUBNET"])
-            self.assertEqual(network["mtu"], int(cfg["OVERLAY_MTU"]))
-            for value in (entry, data["name"], network["name"], network["prefix"]):
+            values = [entry, data["name"]]
+            if name == "vm":
+                self.assertFalse(data.get("networks"))
+                self.assertEqual(len(data["members"]), 1)
+                self.assertNotIn("OVERLAY_SUBNET", cfg)
+            else:
+                network = data["networks"][0]
+                self.assertEqual(network["prefix"], cfg["OVERLAY_SUBNET"])
+                self.assertEqual(network["mtu"], int(cfg["OVERLAY_MTU"]))
+                values.extend([network["name"], network["prefix"]])
+            for value in values:
                 self.assertIn("`" + value + "`", readme)
             self.assertNotIn("sshKeys", data)
             if name in ("k8s", "ovn"):
@@ -46,10 +53,11 @@ class Common(unittest.TestCase):
         for name, sample in SAMPLES.items():
             data = json.loads((ROOT / sample).read_text())
             section, = [s for s in sections if data["project"]["postCreate"] in s]
-            network = data["networks"][0]
-            for value in (sample, network["name"], network["prefix"], str(network["vni"])):
-                self.assertIn(value, section, name)
-            self.assertIn(f'MTU {network["mtu"]}', result.stdout)
+            self.assertIn(sample, section, name)
+            for network in data.get("networks", []):
+                for value in (network["name"], network["prefix"], str(network["vni"])):
+                    self.assertIn(value, section, name)
+                self.assertIn(f'MTU {network["mtu"]}', result.stdout)
             for member in data["members"]:
                 labels = ", ".join(f"{k}={v}" for k, v in member["labels"].items())
                 self.assertIn(f'{member["name"]}  {labels}', section)

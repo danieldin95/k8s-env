@@ -1,10 +1,11 @@
 # polar-env
 
-`polar-env`（原 `k8s-env`）用 PolarStar **Create Env** 创建多台虚拟机，在每台 VM 克隆本仓库，
-再运行同一条 `postCreate` 命令。每套集群单独创建一个 ENV。
+`polar-env`（原 `k8s-env`）用 PolarStar **Create Env** 创建一台或多台虚拟机，在每台 VM 克隆本仓库，
+再运行同一条 `postCreate` 命令。每套环境单独创建一个 ENV。
 
 | 环境 | 部署内容 | 入口和状态 |
 | --- | --- | --- |
+| [VM 开发机](vm/README.md) | 单台 Ubuntu 24.04，Git、C/C++ 构建工具和 Python 虚拟环境，仅用管理网 | [env.vm.json](env.vm.json) · 待实机验证 |
 | [k8s](k8s/) | 1 个 master、1–15 个 worker。kubeadm 初始化 Kubernetes，containerd 运行容器，Flannel 提供 Pod 网络 | [env.json](env.json) · 双节点同宿主机和跨宿主机均有实测记录 |
 | [ovn](ovn/README.md) | 在上述集群的每台 VM 内安装 OVS，在 Kubernetes 中部署独立的 OVN 控制面和控制器。Flannel 仍为唯一 CNI | [env.ovn.json](env.ovn.json) · 双节点同宿主机有实测记录 |
 | [postgresql](postgresql/README.md) | 3 台 VM 直接运行 PostgreSQL 16、Patroni 和 etcd，一主两备、自动选主，无需 Kubernetes | [env.postgresql.json](env.postgresql.json) · 254 已实测复制及主库停服切换 |
@@ -16,7 +17,7 @@
 
 ## 查看使用说明
 
-在仓库根目录运行以下命令，可查看六套环境的入口、实例标签、私网参数和检查命令。
+在仓库根目录运行以下命令，可查看七套环境的入口、实例标签、私网参数和检查命令。
 
 ```bash
 bash .star/auto/30-case.sh
@@ -25,7 +26,7 @@ bash .star/auto/30-case.sh
 在 PolarStar 中将 **Automation repo URL** 和 **Post-create commands** 都留空时，
 内置 runner 会执行[使用说明脚本](.star/auto/30-case.sh)。可在引导日志或客户机的
 `~/star-auto.log` 查看输出。**此时成功标记只表示说明已输出，集群尚未部署。**
-要部署集群，请在创建 ENV 时填写 `k8s/auto`、`ovn/auto`、`postgresql/auto`、`redis/auto`、`harbor/auto` 或 `ceph/auto`。
+创建开发机请填写 `vm/auto`。其他环境请填写 `k8s/auto`、`ovn/auto`、`postgresql/auto`、`redis/auto`、`harbor/auto` 或 `ceph/auto`。
 
 ## Create Env 前要准备什么
 
@@ -49,9 +50,14 @@ bash .star/auto/30-case.sh
 
 ### 1. 环境与实例
 
-按下方两张表选择一套环境。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
-短期测试可填 `1`。六个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
+按下方说明选择一套环境。**TTL** 在 Dashboard 以天为单位，范围 1–365，默认 365。
+短期测试可填 `1`。七个 JSON 样例均为 `"ttl": "4h"`，需要小时级回收时使用 JSON/API。
 到期会回收整个 ENV，需要保留的数据请提前备份到环境外。
+
+**单台 VM 开发机**使用 [env.vm.json](env.vm.json)。环境名 `vm-dev`，在 `node-254` 上
+用 `u24c4g-1` 创建一台 `vm1`，标签填 `vm=true`，保留模板的管理网即可。
+跳到[第 4 步](#4-项目密钥与-post-create-commands)，填 `vm/auto` 并选择自己的 SSH 登录公钥。
+引导后用 `ubuntu` 登录，在 `~/src` 下开发。详见[开发机说明](vm/README.md)。
 
 | 表单项 | k8s | ovn | postgresql |
 | --- | --- | --- | --- |
@@ -110,7 +116,7 @@ Patroni 动态选主，任何一台都可能成为主库。不要给数据库节
 
 ### 3. 私有网络 Networks
 
-在 **Create Env** 中新增一条环境私有 VXLAN，勾选本环境的**所有实例**。表单自动使用
+除 VM 开发机外，在 **Create Env** 中新增一条环境私有 VXLAN，勾选本环境的**所有实例**。表单自动使用
 `vxlan-mesh`，私网关闭 DHCP。请替换表单预填的默认网段。
 Redis、Harbor 和 Ceph 的参数见第一步，其余三套见下表。
 
@@ -165,7 +171,7 @@ Redis、Harbor 和 Ceph 的参数见第一步，其余三套见下表。
 已有环境切换到新版代码时，请在重新引导前将命令更新为上表中对应的路径。
 PostgreSQL、Redis、Harbor、Ceph 要求全新 VM。日常重启使用各自的服务管理命令，避免重复初始化。
 
-提交前核对 **环境名唯一、每台实例有标签、私网已勾选全部实例、网段与命令匹配**。
+提交前核对 **环境名唯一、每台实例有标签、入口正确**。使用私网时还要核对**成员和网段**。
 若要用 JSON 创建，复制对应样例并按上表修改。注意样例在顶层和 `members[]` 都指定了
 `node` 和 `template`，成员自己的值优先。
 
@@ -217,6 +223,7 @@ sudo -n -u postgres timeout 20 patronictl -c /etc/polar-postgresql/patroni.yml l
 
 | 其他环境 | 成功标记之前执行的检查 | 手动复查 |
 | --- | --- | --- |
+| VM 开发机 | 检查 Git，用 Make 编译运行 C 程序，创建临时 venv 并检查 pip | [登录与复查](vm/README.md) |
 | Redis | 三个 Sentinel 认同同一主库，两个从库读回随机键 | [查询当前主库和复制状态](redis/README.md) |
 | Harbor | 组件健康，HTTPS 登录、推送、移除本地镜像、拉取并比较镜像 ID | [查看服务和仓库](harbor/README.md) |
 | Ceph | 三个 MON 达成 quorum、三个 MGR 就绪、三个 OSD up/in、PG 正常、三副本对象读写 | [查看 Ceph 和 RBD](ceph/README.md) |
@@ -232,6 +239,9 @@ sudo -n -u postgres timeout 20 patronictl -c /etc/polar-postgresql/patroni.yml l
 
 ```bash
 runner=../lightstar/docs/automation/polarstar-env/scripts/run_env.py
+
+# 单台 VM 开发机。需要 SSH 时请使用下方添加登录公钥的示例。
+python3 "$runner" run env.vm.json --timeout 2400
 
 # Kubernetes
 python3 "$runner" run env.json --timeout 4200
@@ -253,16 +263,16 @@ python3 "$runner" follow k8s-dev --timeout 4200
 
 ### 给本次请求添加 SSH 公钥
 
-六份 JSON 均不含登录公钥。Dashboard 可选择已保存的公钥。用 API 时，可在子 Shell 中
+七份 JSON 均不含登录公钥。Dashboard 可选择已保存的公钥。用 API 时，可在子 Shell 中
 生成仅本次使用的请求。按需替换样例、公钥路径和分支，部署密钥 `go` 只用于克隆项目。
-提交前确认每个成员的模板存在，Git ref 包含对应入口，VNI 空闲。
+提交前确认每个成员的模板存在，Git ref 包含对应入口。使用私网时还要确认 VNI 空闲。
 
 ```bash
 (
   set -eu
   request=$(mktemp)
   trap 'rm -f "$request"' EXIT
-  python3 - env.redis.json "$HOME/.ssh/id_ed25519.pub" >"$request" <<'PYTHON'
+  python3 - env.vm.json "$HOME/.ssh/id_ed25519.pub" >"$request" <<'PYTHON'
 import json, pathlib, sys
 spec = json.loads(pathlib.Path(sys.argv[1]).read_text())
 key = pathlib.Path(sys.argv[2]).read_text().strip()
@@ -277,8 +287,12 @@ PYTHON
 
 ## 部署拓扑
 
-图中方框表示 VM 或工作负载，地址为 ENV 私网地址。六个样例都把 VM 放在 `node-254`。
+图中方框表示 VM 或工作负载，地址为 ENV 私网地址。七个样例都把 VM 放在 `node-254`。
 跨宿主机部署时修改各实例的 Node，PolarStar 负责连接宿主机之间的 VXLAN。
+
+### VM 开发机
+
+单台 VM 通过模板自带的管理网出网和登录，不创建私网、额外数据盘或常驻开发服务。
 
 ### k8s
 

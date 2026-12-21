@@ -11,7 +11,7 @@ Create Env 公共设置
   Image 选 ubuntu-24.04，示例模板 u24c4g 或 u24c4g-1（4 vCPU、4 GiB 内存、40 GiB 磁盘）。
   样例均不附带登录公钥。需要 SSH 时，请在创建请求中添加自己的公钥。
   初始用户需能执行 sudo -n，预装 Python 3、Bash 和 timeout。
-  管理网负责 DNS 和出网。新建私有 vxlan-mesh，勾选全部成员，MTU 1450。
+  管理网负责 DNS 和出网。除 VM 开发机外，新建私有 vxlan-mesh，勾选全部成员，MTU 1450。
   下列 VNI 仅为示例，请选空闲值或让平台分配。nodes 标签由平台写入。
 
 1. k8s  ·  Kubernetes + containerd + Flannel  ·  env.json
@@ -65,6 +65,12 @@ Create Env 公共设置
         ceph3  ceph=true, index=3  10.82.0.4
   每台实例在系统盘外添加一块 8 GiB 空白数据盘，要求管理面和节点支持多盘。
   在任一成员运行 sudo -n timeout 20 ceph -s 检查集群，见 ceph/README.md。
+
+7. VM 开发机  ·  Git、C/C++ 和 Python  ·  env.vm.json
+  Post-create commands  vm/auto
+  成员  vm1  vm=true
+  仅使用模板管理网，创建时添加 SSH 登录公钥。登录后在 ~/src 开发。
+  检查 git --version、cc --version 和 Python 虚拟环境，见 vm/README.md。
 
 完整配置、部署拓扑和验证步骤见 README.md 和各目录的 README.md。
 GUIDE
